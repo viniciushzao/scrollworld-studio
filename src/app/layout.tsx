@@ -2,6 +2,19 @@ import type { Metadata } from "next";
 import { Plus_Jakarta_Sans, Inter } from "next/font/google";
 import "./globals.css";
 import { AppShell } from "@/components/layout/AppShell";
+import { ThemeProvider } from "@/lib/theme/context";
+import { TrackingScripts } from "@/components/analytics/TrackingScripts";
+
+export const viewport = {
+  width: "device-width",
+  initialScale: 1,
+  maximumScale: 5,
+  viewportFit: "cover" as const,
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#fbfbfd" },
+    { media: "(prefers-color-scheme: dark)", color: "#000000" },
+  ],
+};
 
 const jakarta = Plus_Jakarta_Sans({
   subsets: ["latin"],
@@ -16,9 +29,10 @@ const inter = Inter({
 });
 
 export const metadata: Metadata = {
-  title: "ScrollWorld Studio | Infinite Scrubbable AI Web Worlds",
+  metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000"),
+  title: "OrbitFlow Studio | 60 FPS Native • Free-Roaming Camera",
   description:
-    "No-Code Studio generating continuous frame-locked 60 FPS video worlds with Google Gemini 3.6 Flash, Nano Banana 2 Lite, Monid Seedance 2.0, and hardware-accelerated Blob scrub engine.",
+    "OrbitFlow Studio generates continuous frame-locked 60 FPS interactive video worlds with generative AI, zero buffering, and instant scroll-driven playback.",
 };
 
 export default function RootLayout({
@@ -27,9 +41,68 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={`dark ${jakarta.variable} ${inter.variable}`} suppressHydrationWarning>
+    <html lang="en" className={`${jakarta.variable} ${inter.variable}`} suppressHydrationWarning>
+      <head>
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `
+              try {
+                if ('scrollRestoration' in window.history) {
+                  window.history.scrollRestoration = 'manual';
+                }
+                if (!window.location.hash) {
+                  window.scrollTo(0, 0);
+                }
+              } catch (e) {}
+              try {
+                var primaryTheme = localStorage.getItem('orbitflow_theme');
+                var legacyTheme = localStorage.getItem('scrollworld_theme');
+                var savedTheme = (primaryTheme === 'light' || primaryTheme === 'dark' || primaryTheme === 'system')
+                  ? primaryTheme
+                  : (legacyTheme === 'light' || legacyTheme === 'dark' || legacyTheme === 'system')
+                    ? legacyTheme
+                    : null;
+                var resolvedTheme = 'dark';
+                if (savedTheme === 'light') {
+                  resolvedTheme = 'light';
+                } else if (savedTheme === 'dark') {
+                  resolvedTheme = 'dark';
+                } else if (savedTheme === 'system') {
+                  resolvedTheme = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+                }
+                if (resolvedTheme === 'light') {
+                  document.documentElement.classList.remove('dark');
+                  document.documentElement.classList.add('light');
+                  document.documentElement.setAttribute('data-theme', 'light');
+                  document.documentElement.style.colorScheme = 'light';
+                } else {
+                  document.documentElement.classList.remove('light');
+                  document.documentElement.classList.add('dark');
+                  document.documentElement.setAttribute('data-theme', 'dark');
+                  document.documentElement.style.colorScheme = 'dark';
+                }
+              } catch (e) {}
+              try {
+                var primaryLocale = localStorage.getItem('orbitflow_locale');
+                var legacyLocale = localStorage.getItem('scrollworld_locale');
+                var savedLocale = (primaryLocale === 'en' || primaryLocale === 'pt-BR' || primaryLocale === 'zh-CN')
+                  ? primaryLocale
+                  : (legacyLocale === 'en' || legacyLocale === 'pt-BR' || legacyLocale === 'zh-CN')
+                    ? legacyLocale
+                    : null;
+                if (savedLocale) {
+                  document.documentElement.lang = savedLocale;
+                }
+              } catch (e) {}
+            `,
+          }}
+        />
+      </head>
       <body>
-        <AppShell>{children}</AppShell>
+        <TrackingScripts />
+        <ThemeProvider defaultTheme="dark">
+          <AppShell>{children}</AppShell>
+        </ThemeProvider>
       </body>
     </html>
   );

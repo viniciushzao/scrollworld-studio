@@ -1,10 +1,92 @@
-import { NextResponse, type NextRequest } from "next/server";
-import { checkRateLimit, RateLimitPresets, createRateLimitHeaders } from "./lib/security/rate-limit";
+import { NextRequest, NextResponse } from "next/server";
+import {
+  extractTokenFromRequest,
+  verifyAuthToken,
+  AUTH_HEADERS,
+  AuthUser,
+  UserRole,
+  hasMinimumRole,
+  sanitizeCallbackUrl,
+} from "@/lib/security/auth";
+import { enforceVerifiedEmailGuard } from "@/lib/security/require-verified-email.middleware";
+
+/**
+ * Next.js Edge Route Guard & Identity Injection Middleware (ADR-002 & ADR-003)
+ *
+ * Enforces OWASP Top 10 API Security controls:
+ * 1. Sanitizes/strips spoofed client headers (x-user-id, x-user-role, x-user-email).
+ * 2. Authenticates HS256 JWT session tokens, Bearer tokens, and API keys.
+ * 3. Enforces RBAC access control on private pages (/studio, /dashboard, /admin)
+ *    and protected APIs (/api/projects, /api/render, /api/intake, /api/sse, /api/analytics/funnel).
+ * 4. Injects cryptographically verified user identity headers downstream.
+ */
+
+interface RouteProtection {
+  path: string;
+  isApi: boolean;
+  minRole: UserRole;
+}
+
+const PROTECTED_ROUTES: RouteProtection[] = [
+  // Admin-only routes (Edge RBAC)
+  { path: "/admin", isApi: false, minRole: "ADMIN" },
+  { path: "/api/analytics/funnel", isApi: true, minRole: "ADMIN" },
+  { path: "/api/admin/commercial", isApi: true, minRole: "ADMIN" },
+  { path: "/api/admin/approvals", isApi: true, minRole: "ADMIN" },
+
+  // Creator & Authenticated routes
+  { path: "/studio", isApi: false, minRole: "CREATOR" },
+  { path: "/dashboard", isApi: false, minRole: "CREATOR" },
+  { path: "/api/sse", isApi: true, minRole: "CREATOR" },
+  { path: "/api/projects", isApi: true, minRole: "CREATOR" },
+  { path: "/api/render", isApi: true, minRole: "CREATOR" },
+  { path: "/api/intake", isApi: true, minRole: "CREATOR" },
+  { path: "/api/credits", isApi: true, minRole: "CREATOR" },
+  { path: "/api/upload", isApi: true, minRole: "CREATOR" },
+  { path: "/api/billing", isApi: true, minRole: "CREATOR" },
+];
+
+const PUBLIC_API_EXEMPTIONS = [
+  "/api/health",
+  "/api/auth",
+  "/api/webhooks",
+  "/api/internal/email-health",
+  "/api/admin/agent-sync",
+];
+
+function getRouteProtection(pathname: string): RouteProtection | null {
+  for (const exempt of PUBLIC_API_EXEMPTIONS) {
+    if (pathname === exempt || pathname.startsWith(`${exempt}/`)) {
+      return null;
+    }
+  }
+
+  for (const route of PROTECTED_ROUTES) {
+    if (pathname === route.path || pathname.startsWith(`${route.path}/`)) {
+      return route;
+    }
+  }
+
+  return null;
+}
+
+function constantTimeSecretCompare(provided: string | null, expected: string | undefined): boolean {
+  if (!provided || !expected) return false;
+  const encoder = new TextEncoder();
+  const a = encoder.encode(provided);
+  const b = encoder.encode(expected);
+  const maxLen = Math.max(a.length, b.length);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < maxLen; i++) {
+    diff |= (a[i] ?? 0) ^ (b[i] ?? 0);
+  }
+  return diff === 0;
+}
 
 export async function middleware(request: NextRequest) {
-  const url = new URL(request.url);
-  const pathname = url.pathname;
+  const { pathname } = request.nextUrl;
 
+  // Embed CORS preflight handling
   if (request.method === "OPTIONS" && (pathname.startsWith("/api/embed") || pathname.startsWith("/embed"))) {
     return new Response(null, {
       status: 204,
@@ -17,48 +99,172 @@ export async function middleware(request: NextRequest) {
     });
   }
 
-  if (pathname.startsWith("/api/")) {
-    const forwardedFor = request.headers.get("x-forwarded-for");
-    const ip = forwardedFor ? forwardedFor.split(",")[0].trim() : (request.headers.get("x-real-ip") || "unknown-ip");
+  // Allow public read access for single project preview / embed player (GET /api/projects/[id])
+  // and media streaming / asset playback (GET /api/upload)
+  // while keeping GET /api/projects (private list) and POST/PUT upload protected
+  const isSingleProjectPublicGet =
+    request.method === "GET" &&
+    /^\/api\/projects\/[^/]+$/.test(pathname);
 
-    let rateLimitConfig = RateLimitPresets.PUBLIC_API;
+  const isMediaStreamingGet =
+    request.method === "GET" && pathname === "/api/upload";
 
-    if (pathname.startsWith("/api/brand/scrape") || pathname.startsWith("/api/brand/intake")) {
-      rateLimitConfig = RateLimitPresets.BRAND_INTAKE;
-    } else if (pathname.startsWith("/api/ai/image") || pathname.startsWith("/api/generate/still")) {
-      rateLimitConfig = RateLimitPresets.AI_IMAGE_GENERATION;
-    } else if (pathname.startsWith("/api/ai/video") || pathname.startsWith("/api/generate/video")) {
-      rateLimitConfig = RateLimitPresets.AI_VIDEO_GENERATION;
-    }
+  const routeRule = (isSingleProjectPublicGet || isMediaStreamingGet) ? null : getRouteProtection(pathname);
 
-    const rateLimitResult = await checkRateLimit(ip, rateLimitConfig);
-    const rlHeaders = createRateLimitHeaders(rateLimitResult);
+  // 1. Anti-Spoofing: Clone request headers and unconditionally strip upstream identity headers
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.delete(AUTH_HEADERS.USER_ID);
+  requestHeaders.delete(AUTH_HEADERS.USER_ROLE);
+  requestHeaders.delete(AUTH_HEADERS.USER_EMAIL);
+  requestHeaders.delete(AUTH_HEADERS.USER_STATUS);
 
-    if (!rateLimitResult.success) {
-      return NextResponse.json(
-        {
-          error: "Too Many Requests",
-          message: `Rate limit exceeded for endpoint. Retry after ${rateLimitResult.retryAfterSeconds} seconds.`,
-        },
-        {
-          status: 429,
-          headers: rlHeaders,
-        }
-      );
-    }
+  // Check if internal system request with verified secret (constant-time comparison)
+  const internalSecret = request.headers.get("x-internal-secret");
+  const isInternalAuthorized = constantTimeSecretCompare(
+    internalSecret,
+    process.env.INTERNAL_API_SECRET
+  );
 
-    const response = NextResponse.next();
-    for (const [key, value] of Object.entries(rlHeaders)) {
-      response.headers.set(key, value);
-    }
-    return response;
+  if (isInternalAuthorized) {
+    return NextResponse.next({
+      request: {
+        headers: requestHeaders,
+      },
+    });
   }
 
-  return NextResponse.next();
+  // 2. Extract and cryptographically verify session or bearer token
+  const token = extractTokenFromRequest(request.headers, request.cookies);
+  let authUser: AuthUser | null = null;
+
+  if (token) {
+    authUser = await verifyAuthToken(token);
+  }
+
+  const isGuest = !authUser || authUser.role === "GUEST";
+
+  // 3. Prevent authenticated active users from accessing /login or /register
+  if (
+    (pathname === "/login" || pathname === "/login/" || pathname === "/register" || pathname === "/register/") &&
+    !isGuest
+  ) {
+    if (authUser?.status === "BLOQUEADO") {
+      const res = NextResponse.next({ request: { headers: requestHeaders } });
+      res.cookies.delete("authjs.session-token");
+      res.cookies.delete("__Secure-authjs.session-token");
+      return res;
+    }
+    if (authUser?.status === "PENDENTE") {
+      const verifyUrl = new URL("/verify-email", request.url);
+      if (authUser.email) {
+        verifyUrl.searchParams.set("email", authUser.email);
+      }
+      return NextResponse.redirect(verifyUrl);
+    }
+    const rawCallback = request.nextUrl.searchParams.get("callbackUrl");
+    const safeTarget = sanitizeCallbackUrl(rawCallback, "/studio");
+    return NextResponse.redirect(new URL(safeTarget, request.url));
+  }
+
+  // 4. Access Control Enforcement for Protected Routes
+  if (routeRule) {
+    // 4.1 Unauthenticated / Guest check
+    if (isGuest) {
+      if (routeRule.isApi) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: "Unauthorized",
+            code: "AUTH_REQUIRED",
+            message: "Valid authentication session or bearer token is required to access this endpoint.",
+          },
+          {
+            status: 401,
+            headers: {
+              "WWW-Authenticate": 'Bearer error="invalid_token"',
+              "X-Content-Type-Options": "nosniff",
+              "X-Frame-Options": "SAMEORIGIN",
+              "Referrer-Policy": "strict-origin-when-cross-origin",
+              "Cross-Origin-Opener-Policy": "same-origin",
+            },
+          }
+        );
+      }
+
+      const loginUrl = new URL("/login", request.url);
+      const originalDestination = request.nextUrl.pathname + request.nextUrl.search;
+      loginUrl.searchParams.set("callbackUrl", sanitizeCallbackUrl(originalDestination, "/studio"));
+      return NextResponse.redirect(loginUrl);
+    }
+
+    // 4.2 Verified Email Guard (`PENDENTE` vs `ATIVO`)
+    const pendingGuardResponse = enforceVerifiedEmailGuard(
+      request,
+      authUser,
+      routeRule.isApi
+    );
+    if (pendingGuardResponse) {
+      return pendingGuardResponse;
+    }
+
+    // 4.3 RBAC Role Hierarchy Enforcement (e.g., ADMIN only for /admin & /api/analytics/funnel)
+    if (authUser && !hasMinimumRole(authUser.role, routeRule.minRole)) {
+      if (routeRule.isApi) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: "Forbidden",
+            code: "INSUFFICIENT_PERMISSIONS",
+            message: `User role '${authUser.role}' does not meet the minimum required role '${routeRule.minRole}' for this endpoint.`,
+          },
+          {
+            status: 403,
+            headers: {
+              "X-Content-Type-Options": "nosniff",
+              "X-Frame-Options": "SAMEORIGIN",
+              "Referrer-Policy": "strict-origin-when-cross-origin",
+              "Cross-Origin-Opener-Policy": "same-origin",
+            },
+          }
+        );
+      }
+
+      // Non-admin visiting /admin -> redirect to /studio
+      return NextResponse.redirect(new URL("/studio", request.url));
+    }
+  }
+
+  // 5. Identity Header Injection
+  if (authUser && authUser.role !== "GUEST") {
+    requestHeaders.set(AUTH_HEADERS.USER_ID, authUser.id);
+    requestHeaders.set(AUTH_HEADERS.USER_ROLE, authUser.role);
+    if (authUser.email) {
+      requestHeaders.set(AUTH_HEADERS.USER_EMAIL, authUser.email);
+    }
+    if (authUser.status) {
+      requestHeaders.set(AUTH_HEADERS.USER_STATUS, authUser.status);
+    }
+  } else {
+    requestHeaders.set(AUTH_HEADERS.USER_ROLE, "GUEST");
+  }
+
+  return NextResponse.next({
+    request: {
+      headers: requestHeaders,
+    },
+  });
 }
 
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|sitemap.xml|robots.txt).*)",
+    /*
+     * Match all request paths except for:
+     * - _next/static (static files)
+     * - _next/image (image optimization files)
+     * - favicon.ico (favicon file)
+     * - embed script (/embed/scroll-world.js)
+     * - non-API static public assets (images, styles, scripts)
+     */
+    "/((?!_next/static|_next/image|favicon.ico|embed/|(?!api(?:/|$)).*\\.(?:svg|png|jpg|jpeg|gif|webp|css|js)$).*)",
   ],
 };

@@ -1,457 +1,312 @@
 /**
  * ScrollWorld Scrub Engine Core
- * Ultra-smooth, hardware-accelerated video scrub player
- * In-Memory Blob seeking, Dynamic Video Pool (max 2 DOM nodes),
- * Seek Coalescing, Cubic Linger Easing, iOS Safari Priming.
+ * Ultra-smooth, hardware-accelerated video scrub player (ADR-005 & ADR-006)
  */
 
 import { SceneMedia, ScrubEngineOptions, ScrubState, VideoPoolItem } from "./types";
-import { clamp, lerp } from "@/lib/utils";
+import { clamp, lerp, computeSceneProgress, FpsTracker } from "./frame-interpolator";
+import { VideoWindowManager } from "./video-window-manager";
+import {
+  createScrubDomLayers,
+  renderPosterElements,
+  updatePosterBoundaryLock,
+} from "./scrub-poster-layer";
+
+export { clamp, lerp, smoothDamp, applyLingerEase, computeSceneProgress } from "./frame-interpolator";
+export { VideoWindowManager } from "./video-window-manager";
 
 export class ScrubEngine {
   private container: HTMLElement;
   private scenes: SceneMedia[] = [];
-  private options: Required<ScrubEngineOptions>;
+  private options: Required<ScrubEngineOptions> & { lingerFactor: number };
+  private windowManager: VideoWindowManager;
+  private fpsTracker = new FpsTracker();
 
-  private pool: Map<number, VideoPoolItem> = new Map();
-  private blobCache: Map<string, string> = new Map();
-  private videoContainer!: HTMLElement;
-  private posterContainer!: HTMLElement;
-  private overlayContainer!: HTMLElement;
+  public videoContainer!: HTMLElement;
+  public posterContainer!: HTMLElement;
+  public overlayContainer!: HTMLElement;
+  private posterImages: HTMLImageElement[] = [];
 
   private targetProgress = 0;
   private currentProgress = 0;
   private isPrimed = false;
   private isDestroyed = false;
+  private hasRenderedInitialFrame = false;
   private rafId: number | null = null;
-
-  private lastFrameTime = performance.now();
-  private frameCount = 0;
   private currentFps = 60;
-  private lastFpsUpdate = performance.now();
+  private lastFrameTime = 0;
 
   private lastWindowWidth = 0;
   private lastWindowHeight = 0;
-
   private currentSceneIndex = 0;
   private localSceneProgress = 0;
+  private resizeHandler: (() => void) | null = null;
+  private primeListeners: Array<{
+    target: EventTarget;
+    type: string;
+    handler: EventListenerOrEventListenerObject;
+  }> = [];
 
-  constructor(options: ScrubEngineOptions) {
+  constructor(options: ScrubEngineOptions & { lingerFactor?: number }) {
     this.container = options.container;
     this.scenes = options.scenes || [];
     this.options = {
+      dampingFactor: 0.18,
+      lingerFactor: 0.35,
+      lingerEasePower: 3.0,
+      maxVideoPoolSize: 2,
+      mode: "desktop",
+      debug: false,
+      preferBlobStreaming: true,
+      apiHost: "",
+      useStickyTrack: false,
+      onProgress: () => {},
+      onSceneChange: () => {},
+      onReady: () => {},
+      onError: () => {},
+      onFpsUpdate: () => {},
+      ...options,
       container: options.container,
-      scenes: options.scenes,
-      dampingFactor: options.dampingFactor ?? 0.18,
-      lingerEasePower: options.lingerEasePower ?? 3.0,
-      maxVideoPoolSize: options.maxVideoPoolSize ?? 2,
-      mode: options.mode ?? "desktop",
-      debug: options.debug ?? false,
-      onProgress: options.onProgress ?? (() => {}),
-      onSceneChange: options.onSceneChange ?? (() => {}),
-      onReady: options.onReady ?? (() => {}),
-      onError: options.onError ?? (() => {}),
-      onFpsUpdate: options.onFpsUpdate ?? (() => {}),
+      scenes: options.scenes || [],
     };
+
+    const layers = createScrubDomLayers(this.container);
+    this.posterContainer = layers.posterContainer;
+    this.videoContainer = layers.videoContainer;
+    this.overlayContainer = layers.overlayContainer;
+
+    this.windowManager = new VideoWindowManager(this.videoContainer, this.scenes, this.options);
+    this.renderPosters();
 
     if (typeof window !== "undefined") {
       this.lastWindowWidth = window.innerWidth;
       this.lastWindowHeight = window.innerHeight;
-      this.initDOM();
       this.setupTouchPriming();
       this.setupResizeListener();
-      this.preloadInitialBlobs().then(() => {
+      this.preloadInitialMedia().then(() => {
+        if (this.isDestroyed) return;
         this.startRenderLoop();
         this.options.onReady();
       });
     }
   }
 
-  private initDOM() {
-    this.container.style.position = "relative";
-    this.container.style.overflow = "hidden";
-    this.container.style.userSelect = "none";
-    this.container.style.touchAction = "none";
-
-    this.posterContainer = document.createElement("div");
-    this.posterContainer.className = "scrollworld-posters-layer";
-    Object.assign(this.posterContainer.style, {
-      position: "absolute",
-      inset: "0",
-      zIndex: "1",
-      pointerEvents: "none",
-    });
-
-    this.videoContainer = document.createElement("div");
-    this.videoContainer.className = "scrollworld-video-pool-layer";
-    Object.assign(this.videoContainer.style, {
-      position: "absolute",
-      inset: "0",
-      zIndex: "2",
-      pointerEvents: "none",
-    });
-
-    this.overlayContainer = document.createElement("div");
-    this.overlayContainer.className = "scrollworld-overlay-layer";
-    Object.assign(this.overlayContainer.style, {
-      position: "absolute",
-      inset: "0",
-      zIndex: "3",
-      pointerEvents: "none",
-    });
-
-    this.container.appendChild(this.posterContainer);
-    this.container.appendChild(this.videoContainer);
-    this.container.appendChild(this.overlayContainer);
-
-    this.renderPosters();
+  public get pool(): Map<number, VideoPoolItem> {
+    return this.windowManager.pool;
   }
 
-  private renderPosters() {
-    this.posterContainer.innerHTML = "";
-    this.scenes.forEach((scene, index) => {
-      const poster = scene.stillPosterUrl || (scene as any).stillDesktop || (scene as any).stillMobile || "";
-      if (!poster) return;
-      const img = document.createElement("img");
-      img.src = poster;
-      img.alt = scene.title || `Scene ${index + 1}`;
-      img.dataset.sceneIndex = index.toString();
-      Object.assign(img.style, {
-        position: "absolute",
-        inset: "0",
-        width: "100%",
-        height: "100%",
-        objectFit: "cover",
-        opacity: index === 0 ? "1" : "0",
-        transition: "opacity 0.25s ease-out",
-      });
-      this.posterContainer.appendChild(img);
-    });
+  public performSeek(item: VideoPoolItem, targetTime: number): void {
+    this.windowManager.performSeek(item, targetTime);
   }
 
-  private async preloadInitialBlobs() {
+  private renderPosters(): void {
+    this.posterImages = renderPosterElements(this.posterContainer, this.scenes, this.windowManager);
+  }
+
+  private async preloadInitialMedia(): Promise<void> {
     if (!this.scenes.length) return;
-    await this.fetchBlob(0);
+    this.windowManager.getOrCreateVideoElement(0);
     if (this.scenes.length > 1) {
-      this.fetchBlob(1);
+      this.windowManager.getOrCreateVideoElement(1);
     }
   }
 
-  private async fetchBlob(sceneIndex: number): Promise<string | null> {
-    const scene = this.scenes[sceneIndex];
-    if (!scene) return null;
+  private attemptPrime(): void {
+    if (this.isPrimed || this.isDestroyed) return;
+    const activeItem = this.windowManager.getOrCreateVideoElement(this.currentSceneIndex);
+    const videoEl = activeItem?.videoElement;
+    if (!videoEl?.src) return;
 
-    const rawUrl =
-      (this.options.mode === "mobile" && (scene.videoMobileUrl || (scene as any).clipMobile))
-        ? (scene.videoMobileUrl || (scene as any).clipMobile)
-        : (scene.videoDesktopUrl || (scene as any).clipDesktop || (scene as any).videoUrl || "");
-
-    if (!rawUrl) return null;
-
-    if (this.blobCache.has(rawUrl)) {
-      return this.blobCache.get(rawUrl)!;
-    }
-
-    try {
-      const response = await fetch(rawUrl, { mode: "cors" });
-      if (!response.ok) {
-        this.blobCache.set(rawUrl, rawUrl);
-        return rawUrl;
-      }
-      const blob = await response.blob();
-      const objectUrl = URL.createObjectURL(blob);
-      this.blobCache.set(rawUrl, objectUrl);
-      return objectUrl;
-    } catch {
-      this.blobCache.set(rawUrl, rawUrl);
-      return rawUrl;
+    const playPromise = videoEl.play?.();
+    if (playPromise && typeof playPromise.then === "function") {
+      playPromise
+        .then(() => {
+          if (this.isDestroyed) return;
+          videoEl.pause();
+          this.isPrimed = true;
+          this.cleanupTouchPriming();
+        })
+        .catch(() => {});
     }
   }
 
-  private getOrCreateVideoElement(sceneIndex: number): VideoPoolItem | null {
-    if (sceneIndex < 0 || sceneIndex >= this.scenes.length) return null;
-
-    let item = this.pool.get(sceneIndex);
-    if (!item) {
-      const scene = this.scenes[sceneIndex];
-      const video = document.createElement("video");
-      video.muted = true;
-      video.playsInline = true;
-      video.preload = "auto";
-      video.setAttribute("playsinline", "");
-      video.setAttribute("webkit-playsinline", "");
-      video.setAttribute("muted", "");
-      video.disablePictureInPicture = true;
-
-      Object.assign(video.style, {
-        position: "absolute",
-        inset: "0",
-        width: "100%",
-        height: "100%",
-        objectFit: "cover",
-        opacity: "0",
-        transition: "opacity 0.2s ease-out",
-      });
-
-      item = {
-        id: `video-scene-${sceneIndex}`,
-        sceneIndex,
-        videoElement: video,
-        blobUrl:
-          this.options.mode === "mobile" && scene.videoMobileUrl
-            ? scene.videoMobileUrl
-            : scene.videoDesktopUrl,
-        objectUrl: null,
-        isAttached: false,
-        lastUsedTimestamp: performance.now(),
-        isLoaded: false,
-        isSeeking: false,
-        aspectRatio: this.options.mode,
-      };
-
-      video.addEventListener("seeking", () => {
-        if (item) item.isSeeking = true;
-      });
-      video.addEventListener("seeked", () => {
-        if (item) {
-          item.isSeeking = false;
-          video.style.opacity = "1";
-        }
-      });
-      video.addEventListener("loadeddata", () => {
-        if (item) {
-          item.isLoaded = true;
-          video.style.opacity = "1";
-        }
-      });
-      video.addEventListener("canplay", () => {
-        if (item) item.isLoaded = true;
-      });
-      video.addEventListener("error", () => {
-        if (item) {
-          item.isLoaded = false;
-          video.style.opacity = "0";
-        }
-      });
-
-      this.pool.set(sceneIndex, item);
-    }
-
-    if (!item.isAttached) {
-      this.evictUnusedVideos(sceneIndex);
-      this.videoContainer.appendChild(item.videoElement);
-      item.isAttached = true;
-
-      const cachedUrl = this.blobCache.get(item.blobUrl);
-      if (cachedUrl && item.videoElement.src !== cachedUrl) {
-        item.videoElement.src = cachedUrl;
-        item.videoElement.load();
-      } else if (!cachedUrl) {
-        this.fetchBlob(sceneIndex).then((url) => {
-          if (url && item) {
-            item.videoElement.src = url;
-            item.videoElement.load();
-          }
-        });
-      }
-    }
-
-    item.lastUsedTimestamp = performance.now();
-    return item;
-  }
-
-  private evictUnusedVideos(activeSceneIndex: number) {
-    const attachedItems = Array.from(this.pool.values()).filter((i) => i.isAttached);
-    if (attachedItems.length < this.options.maxVideoPoolSize) return;
-
-    attachedItems.sort(
-      (a, b) =>
-        Math.abs(b.sceneIndex - activeSceneIndex) - Math.abs(a.sceneIndex - activeSceneIndex)
-    );
-
-    while (attachedItems.length >= this.options.maxVideoPoolSize) {
-      const toEvict = attachedItems.shift();
-      if (toEvict && toEvict.sceneIndex !== activeSceneIndex) {
-        try {
-          if (toEvict.videoElement.parentNode) {
-            toEvict.videoElement.parentNode.removeChild(toEvict.videoElement);
-          }
-          toEvict.isAttached = false;
-        } catch {}
-      }
-    }
-  }
-
-  private setupTouchPriming() {
+  private setupTouchPriming(): void {
     const primeHandler = () => {
-      if (this.isPrimed) return;
-      this.isPrimed = true;
-
-      const activeItem = this.getOrCreateVideoElement(this.currentSceneIndex);
-      if (activeItem) {
-        const v = activeItem.videoElement;
-        const playPromise = v.play();
-        if (playPromise !== undefined) {
-          playPromise
-            .then(() => {
-              v.pause();
-            })
-            .catch(() => {});
-        }
-      }
-
-      window.removeEventListener("touchstart", primeHandler, { capture: true });
-      window.removeEventListener("pointerdown", primeHandler, { capture: true });
-      window.removeEventListener("wheel", primeHandler, { capture: true });
+      this.attemptPrime();
     };
 
-    window.addEventListener("touchstart", primeHandler, { capture: true, passive: true });
-    window.addEventListener("pointerdown", primeHandler, { capture: true, passive: true });
-    window.addEventListener("wheel", primeHandler, { capture: true, passive: true });
+    ["touchstart", "pointerdown", "wheel"].forEach((type) => {
+      window.addEventListener(type, primeHandler as EventListener, { capture: true, passive: true });
+      this.primeListeners.push({ target: window, type, handler: primeHandler as EventListener });
+    });
   }
 
-  private setupResizeListener() {
-    window.addEventListener("resize", () => {
+  private cleanupTouchPriming(): void {
+    this.primeListeners.forEach(({ target, type, handler }) =>
+      target.removeEventListener(type, handler, { capture: true })
+    );
+    this.primeListeners = [];
+  }
+
+  private setupResizeListener(): void {
+    this.resizeHandler = () => {
       const widthDelta = Math.abs(window.innerWidth - this.lastWindowWidth);
       const heightDelta = Math.abs(window.innerHeight - this.lastWindowHeight);
-
-      if (widthDelta === 0 && heightDelta < 120) {
-        return;
-      }
-
+      if (widthDelta === 0 && heightDelta < 120) return;
       this.lastWindowWidth = window.innerWidth;
       this.lastWindowHeight = window.innerHeight;
       this.resize();
-    });
+    };
+    window.addEventListener("resize", this.resizeHandler);
   }
 
-  private applyLingerEase(t: number, lingerFactor: number = 0.5): number {
-    const k = clamp(lingerFactor, 0, 0.95);
-    return t - (k / (2 * Math.PI)) * Math.sin(2 * Math.PI * t);
+  private ensureRenderLoop(): void {
+    if (this.isDestroyed || this.rafId !== null) return;
+    this.startRenderLoop();
   }
 
-  private startRenderLoop() {
+  private startRenderLoop(): void {
+    if (this.isDestroyed) return;
+    if (this.rafId !== null) cancelAnimationFrame(this.rafId);
+    this.lastFrameTime = 0;
+
     const render = (now: number) => {
-      if (this.isDestroyed) return;
-
-      this.frameCount++;
-      if (now - this.lastFpsUpdate >= 1000) {
-        this.currentFps = Math.round((this.frameCount * 1000) / (now - this.lastFpsUpdate));
-        this.frameCount = 0;
-        this.lastFpsUpdate = now;
-        this.options.onFpsUpdate(this.currentFps);
+      if (this.isDestroyed) {
+        this.rafId = null;
+        return;
       }
+
+      this.currentFps = this.fpsTracker.tick(now, this.options.onFpsUpdate);
+      const dt = this.lastFrameTime > 0 ? Math.min(64, Math.max(1, now - this.lastFrameTime)) : 16.67;
       this.lastFrameTime = now;
+      const dtFactor = Math.min(2.5, dt / 16.67);
 
       const diff = this.targetProgress - this.currentProgress;
-      if (Math.abs(diff) > 0.00005) {
-        this.currentProgress = lerp(this.currentProgress, this.targetProgress, this.options.dampingFactor);
+      const isMoving = Math.abs(diff) > 0.00004;
+
+      if (isMoving) {
+        const effectiveDamping = Math.min(1.0, this.options.dampingFactor * dtFactor);
+        this.currentProgress = lerp(this.currentProgress, this.targetProgress, effectiveDamping);
+        this.updatePlayerFrame(this.currentProgress);
+        this.rafId = requestAnimationFrame(render);
       } else {
         this.currentProgress = this.targetProgress;
+        this.hasRenderedInitialFrame = true;
+        this.updatePlayerFrame(this.currentProgress);
+        this.rafId = null;
       }
-
-      this.updatePlayerFrame(this.currentProgress);
-
-      this.rafId = requestAnimationFrame(render);
     };
 
     this.rafId = requestAnimationFrame(render);
   }
 
-  private updatePlayerFrame(progress: number) {
+  public updatePlayerFrame(progress: number): void {
     if (!this.scenes.length) return;
 
     const totalScenes = this.scenes.length;
     const clampedProgress = clamp(progress, 0, 1);
+    const prevSceneIndex = this.currentSceneIndex;
 
-    const scaled = clampedProgress * (totalScenes - 1);
-    const sceneIndex = Math.floor(scaled);
-    const rawLocalProgress = scaled - sceneIndex;
+    const activeSceneBefore = this.scenes[this.currentSceneIndex];
+    const sceneProgress = computeSceneProgress(
+      clampedProgress,
+      totalScenes,
+      activeSceneBefore?.lingerFactor ?? this.options.lingerFactor ?? 0.35
+    );
 
-    this.currentSceneIndex = Math.min(sceneIndex, totalScenes - 1);
+    this.currentSceneIndex = sceneProgress.sceneIndex;
+    this.localSceneProgress = sceneProgress.localProgress;
+    this.windowManager.setActiveSceneIndex(this.currentSceneIndex);
     const activeScene = this.scenes[this.currentSceneIndex];
 
-    const linger = activeScene.lingerFactor ?? 0.45;
-    this.localSceneProgress = this.applyLingerEase(rawLocalProgress, linger);
-
-    const currentVideoItem = this.getOrCreateVideoElement(this.currentSceneIndex);
-
-    if (currentVideoItem && currentVideoItem.videoElement) {
+    const currentVideoItem = this.windowManager.getOrCreateVideoElement(this.currentSceneIndex);
+    if (currentVideoItem?.videoElement) {
       const v = currentVideoItem.videoElement;
       const duration = v.duration || activeScene.duration || 4.0;
       const targetTime = clamp(this.localSceneProgress * duration, 0, duration);
+      const threshold = Math.max(0.008, 0.5 / (v.playbackRate * 30 || 30));
 
-      if (!v.seeking && Math.abs(v.currentTime - targetTime) > 0.02) {
-        try {
-          if ("fastSeek" in v && typeof (v as any).fastSeek === "function") {
-            (v as any).fastSeek(targetTime);
-          } else {
-            v.currentTime = targetTime;
-          }
-        } catch {}
+      if (Math.abs(v.currentTime - targetTime) > threshold) {
+        this.windowManager.performSeek(currentVideoItem, targetTime);
       }
     }
 
-    if (this.currentSceneIndex + 1 < totalScenes) {
-      this.getOrCreateVideoElement(this.currentSceneIndex + 1);
-    }
-    if (this.currentSceneIndex - 1 >= 0) {
-      this.getOrCreateVideoElement(this.currentSceneIndex - 1);
+    const isMovingForward = this.targetProgress >= this.currentProgress || this.localSceneProgress >= 0.5;
+    if (isMovingForward && this.currentSceneIndex + 1 < totalScenes) {
+      this.windowManager.getOrCreateVideoElement(this.currentSceneIndex + 1);
+    } else if (!isMovingForward && this.currentSceneIndex - 1 >= 0) {
+      this.windowManager.getOrCreateVideoElement(this.currentSceneIndex - 1);
     }
 
-    const posterImages = this.posterContainer.querySelectorAll<HTMLImageElement>("img");
-    posterImages.forEach((img, idx) => {
-      img.style.opacity = idx === this.currentSceneIndex ? "1" : "0";
-    });
+    updatePosterBoundaryLock(
+      this.posterImages,
+      this.currentSceneIndex,
+      this.localSceneProgress,
+      activeScene,
+      this.windowManager
+    );
 
     this.options.onProgress(clampedProgress, this.currentSceneIndex, this.localSceneProgress);
+
+    if (prevSceneIndex !== this.currentSceneIndex) {
+      this.options.onSceneChange(this.currentSceneIndex, activeScene);
+    }
   }
 
-  public scrollToProgress(progress: number) {
+  public scrollToProgress(progress: number): void {
     this.targetProgress = clamp(progress, 0, 1);
+    this.ensureRenderLoop();
   }
 
-  public scrollBy(delta: number) {
+  public setDirectProgress(progress: number): void {
+    const clamped = clamp(progress, 0, 1);
+    this.targetProgress = clamped;
+    this.currentProgress = clamped;
+    this.updatePlayerFrame(clamped);
+  }
+
+  public scrollBy(delta: number): void {
     this.scrollToProgress(this.targetProgress + delta);
   }
 
-  public goToScene(index: number) {
+  public goToScene(index: number): void {
     if (!this.scenes.length) return;
-    const progress = clamp(index / (this.scenes.length - 1), 0, 1);
-    this.scrollToProgress(progress);
-    this.options.onSceneChange(index, this.scenes[index]);
-  }
-
-  public setMode(mode: "desktop" | "mobile") {
-    if (this.options.mode === mode) return;
-    this.options.mode = mode;
-
-    this.pool.forEach((item) => {
-      if (item.videoElement.parentNode) {
-        item.videoElement.parentNode.removeChild(item.videoElement);
-      }
-    });
-    this.pool.clear();
-    this.preloadInitialBlobs();
-  }
-
-  public updateScenes(newScenes: SceneMedia[]) {
-    this.scenes = newScenes;
-    this.renderPosters();
-    this.preloadInitialBlobs();
-    this.updatePlayerFrame(this.currentProgress);
-  }
-
-  public prime() {
-    this.isPrimed = true;
-    const activeItem = this.getOrCreateVideoElement(this.currentSceneIndex);
-    if (activeItem) {
-      activeItem.videoElement.play().then(() => activeItem.videoElement.pause()).catch(() => {});
+    const denom = Math.max(1, this.scenes.length - 1);
+    const progress = clamp(index / denom, 0, 1);
+    this.targetProgress = progress;
+    this.currentProgress = progress;
+    this.updatePlayerFrame(progress);
+    if (this.scenes[index] && this.currentSceneIndex !== index) {
+      this.options.onSceneChange(index, this.scenes[index]);
     }
   }
 
-  public resize() {
+  public setMode(mode: "desktop" | "mobile"): void {
+    if (this.options.mode === mode) return;
+    this.options.mode = mode;
+    this.windowManager.resetPool();
+    this.renderPosters();
+    this.preloadInitialMedia();
     this.updatePlayerFrame(this.currentProgress);
+    this.ensureRenderLoop();
+  }
+
+  public updateScenes(newScenes: SceneMedia[]): void {
+    this.scenes = newScenes;
+    this.windowManager.updateScenes(newScenes);
+    this.renderPosters();
+    this.preloadInitialMedia();
+    this.updatePlayerFrame(this.currentProgress);
+    this.ensureRenderLoop();
+  }
+
+  public prime(): void {
+    this.attemptPrime();
+  }
+
+  public resize(): void {
+    this.updatePlayerFrame(this.currentProgress);
+    this.ensureRenderLoop();
   }
 
   public getState(): ScrubState {
@@ -463,38 +318,27 @@ export class ScrubEngine {
       targetProgress: this.targetProgress,
       currentSceneIndex: this.currentSceneIndex,
       sceneLocalProgress: this.localSceneProgress,
-      isSeeking: activeItem ? activeItem.isSeeking : false,
+      isSeeking: activeItem ? activeItem.isSeeking : this.windowManager.isSeeking,
       isPrimed: this.isPrimed,
-      isLoaded: this.blobCache.size > 0,
+      isLoaded: activeItem ? activeItem.isLoaded : false,
       fps: this.currentFps,
       activeVideoCount: attachedCount,
-      memoryEstimateMb: Math.round(this.blobCache.size * 18.5),
+      activeVideosInPool: attachedCount,
+      memoryEstimateMb: Math.round(this.windowManager.blobCache.size * 18.5 + attachedCount * 12.0),
     };
   }
 
-  public destroy() {
+  public destroy(): void {
     this.isDestroyed = true;
-    if (this.rafId !== null) {
-      cancelAnimationFrame(this.rafId);
+    if (this.rafId !== null) cancelAnimationFrame(this.rafId);
+    if (this.resizeHandler && typeof window !== "undefined") {
+      window.removeEventListener("resize", this.resizeHandler);
     }
+    this.cleanupTouchPriming();
+    this.windowManager.destroy();
 
-    this.blobCache.forEach((objectUrl) => {
-      if (objectUrl.startsWith("blob:")) {
-        URL.revokeObjectURL(objectUrl);
-      }
+    [this.posterContainer, this.videoContainer, this.overlayContainer].forEach((el) => {
+      if (el?.parentNode) el.parentNode.removeChild(el);
     });
-    this.blobCache.clear();
-
-    this.pool.forEach((item) => {
-      if (item.videoElement.parentNode) {
-        item.videoElement.parentNode.removeChild(item.videoElement);
-      }
-      item.videoElement.src = "";
-    });
-    this.pool.clear();
-
-    if (this.posterContainer.parentNode) this.posterContainer.parentNode.removeChild(this.posterContainer);
-    if (this.videoContainer.parentNode) this.videoContainer.parentNode.removeChild(this.videoContainer);
-    if (this.overlayContainer.parentNode) this.overlayContainer.parentNode.removeChild(this.overlayContainer);
   }
 }

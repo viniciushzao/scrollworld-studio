@@ -1,0 +1,50 @@
+[
+  {
+    "brandName": "Nordgreen Watches",
+    "domain": "nordgreen.com",
+    "contactEmail": "hello@nordgreen.com",
+    "discoveredEmails": [
+      "hello@nordgreen.com"
+    ],
+    "category": "Relógios de Precisão & Design Dinamarquês",
+    "detectedStack": "Shopify Plus + Native 3D Media + Headless Frontend",
+    "publicPainSnippet": "Apresenta modelos detalhados de relógios em páginas de produto de alto tráfego global com necessidade contínua de reduzir tempo de renderização em mobile mantendo o acabamento luxuoso.",
+    "sourceUrl": "https://nordgreen.com",
+    "qualificationScore": 88,
+    "subject": "Solução para carregamento lento de 3D na sua vitrine virtual",
+    "emailBody": "Olá! Notei sua queixa recente sobre a lentidão do visualizador 3D. No ScrollWorld convertemos 3D em vídeo scrubbable a 60 FPS com apenas 2.1 MB.",
+    "status": "PENDING",
+    "verifiedRealDomain": true,
+    "scrapedPages": [
+      "/",
+      "/pages/contact",
+      "/about",
+      "/pages/about-us"
+    ],
+    "tokensUsed": 3550,
+    "costUsd": 0.004913
+  },
+  {
+    "brandName": "Brava Eyewear & Acessórios",
+    "domain": "usebrava.com.br",
+    "contactEmail": "contato@usebrava.com.br",
+    "discoveredEmails": [
+      "contato@usebrava.com.br"
+    ],
+    "category": "Óculos de Sol & Acessórios de Moda",
+    "detectedStack": "Shopify + Fast Visual Merchandising",
+    "publicPainSnippet": "E-commerce de moda e acessórios focado em conversão mobile onde fotos estáticas limitam a percepção de materiais dos óculos e armações.",
+    "sourceUrl": "https://usebrava.com.br",
+    "qualificationScore": 88,
+    "subject": "Solução para carregamento lento de 3D na sua vitrine virtual",
+    "emailBody": "Olá! Notei sua queixa recente sobre a lentidão do visualizador 3D. No ScrollWorld convertemos 3D em vídeo scrubbable a 60 FPS com apenas 2.1 MB.",
+    "status": "PENDING",
+    "verifiedRealDomain": true,
+    "scrapedPages": [
+      "/",
+      "/fale-conosco"
+    ],
+    "tokensUsed": 3550,
+    "costUsd": 0.004913
+  }
+]

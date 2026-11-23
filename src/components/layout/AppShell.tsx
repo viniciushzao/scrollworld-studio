@@ -2,62 +2,206 @@
 
 import React from "react";
 import Link from "next/link";
-import { Sparkles, ExternalLink } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import { ExternalLink, Menu, LayoutDashboard, Shield, CreditCard, UserPlus } from "lucide-react";
 import { I18nProvider, useTranslation } from "@/lib/i18n/context";
+import { OrbitFlowIcon, OrbitFlowLogo } from "@/components/brand/OrbitFlowLogo";
 import { LanguageSwitcher } from "./LanguageSwitcher";
+import { ThemeToggle } from "./ThemeToggle";
+import { UserNav, useSessionUser } from "./UserNav";
 
-function Header() {
-  const { t } = useTranslation();
+function MobileNav({ isAdmin }: { isAdmin: boolean }) {
+  const { dict } = useTranslation();
+  const user = useSessionUser();
 
   return (
-    <header className="sticky top-0 z-50 w-full border-b border-white/10 bg-zinc-950/80 backdrop-blur-xl">
-      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
-        <Link href="/" className="flex items-center gap-3 group">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-cyan-500 to-blue-600 shadow-lg shadow-cyan-500/25 group-hover:scale-105 transition-transform">
-            <Sparkles className="h-5 w-5 text-white" />
-          </div>
-          <div className="flex flex-col">
-            <span className="font-bold text-base tracking-tight text-white flex items-center gap-1.5">
-              ScrollWorld <span className="text-cyan-400 font-mono text-xs px-1.5 py-0.2 rounded-md bg-cyan-950/60 border border-cyan-500/30">STUDIO</span>
-            </span>
-            <span className="text-[10px] text-zinc-400 font-medium tracking-wide">
-              {t("nav.engineTag", "60 FPS Frame-Locked Scrub Engine")}
-            </span>
-          </div>
+    <div className="lg:hidden">
+      <DropdownMenu.Root modal={false}>
+        <DropdownMenu.Trigger asChild>
+          <button
+            className="flex h-8 w-8 min-h-[32px] min-w-[32px] items-center justify-center rounded-full bg-black/[0.04] dark:bg-white/[0.06] border border-black/[0.08] dark:border-white/[0.1] text-[#1d1d1f] dark:text-white active:scale-90 hover:bg-black/[0.08] dark:hover:bg-white/[0.1] transition-transform cursor-pointer"
+            aria-label={dict.nav.navigationMenu}
+          >
+            <Menu className="h-4 w-4" />
+          </button>
+        </DropdownMenu.Trigger>
+
+        <DropdownMenu.Portal>
+          <DropdownMenu.Content
+            align="end"
+            sideOffset={8}
+            className="z-50 min-w-[210px] rounded-2xl border border-black/[0.08] dark:border-white/[0.1] bg-white/95 dark:bg-[#18181b]/95 p-1.5 text-xs text-[#1d1d1f] dark:text-[#f5f5f7] shadow-2xl backdrop-blur-2xl animate-in fade-in-0 zoom-in-95 data-[side=bottom]:slide-in-from-top-2"
+          >
+            <DropdownMenu.Item asChild>
+              <Link
+                href="/"
+                className="flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer font-medium"
+              >
+                <OrbitFlowIcon size={14} />
+                <span>{dict.nav.overview}</span>
+              </Link>
+            </DropdownMenu.Item>
+
+            <DropdownMenu.Item asChild>
+              <Link
+                href="/samsung-s26-ultra"
+                className="flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer text-[#0077b6] dark:text-[#00f3ff] font-medium"
+              >
+                <span className="h-2 w-2 rounded-full bg-[#2997ff] dark:bg-[#00f3ff] animate-pulse" />
+                <span>{dict.nav.s26Brand}</span>
+              </Link>
+            </DropdownMenu.Item>
+
+            <DropdownMenu.Item asChild>
+              <Link
+                href="/studio"
+                className="flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer font-medium"
+              >
+                <OrbitFlowIcon size={14} />
+                <span>{dict.nav.studioIde}</span>
+              </Link>
+            </DropdownMenu.Item>
+
+            <DropdownMenu.Item asChild>
+              <Link
+                href="/#pricing"
+                className="flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
+              >
+                <CreditCard className="h-3.5 w-3.5 text-emerald-500" />
+                <span>{dict.nav.pricing}</span>
+              </Link>
+            </DropdownMenu.Item>
+
+            <DropdownMenu.Item asChild>
+              <Link
+                href="/dashboard"
+                className="flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
+              >
+                <LayoutDashboard className="h-3.5 w-3.5 text-blue-500" />
+                <span>{dict.nav.dashboard}</span>
+              </Link>
+            </DropdownMenu.Item>
+
+            {isAdmin && (
+              <DropdownMenu.Item asChild>
+                <Link
+                  href="/admin"
+                  className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-[#0077b6] dark:text-[#00f3ff] hover:bg-[#00f3ff]/10 transition-colors cursor-pointer font-semibold"
+                >
+                  <Shield className="h-3.5 w-3.5" />
+                  <span>{dict.nav.adminPanel}</span>
+                </Link>
+              </DropdownMenu.Item>
+            )}
+
+            {!user && (
+              <DropdownMenu.Item asChild>
+                <Link
+                  href="/register"
+                  className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-[#0071e3] dark:text-[#2997ff] hover:bg-[#0071e3]/10 transition-colors cursor-pointer font-medium"
+                >
+                  <UserPlus className="h-3.5 w-3.5" />
+                  <span>{dict.nav.signUp}</span>
+                </Link>
+              </DropdownMenu.Item>
+            )}
+
+            <DropdownMenu.Separator className="h-px bg-black/[0.06] dark:bg-white/[0.08] my-1" />
+
+            <DropdownMenu.Item asChild>
+              <a
+                href="https://github.com/viniciushzao/scrollworld-studio"
+                target="_blank"
+                rel="noreferrer"
+                className="flex items-center justify-between px-3 py-2 rounded-xl hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer text-[#6e6e73] dark:text-[#86868b]"
+              >
+                <span>{dict.nav.docs}</span>
+                <ExternalLink className="h-3 w-3 opacity-60" />
+              </a>
+            </DropdownMenu.Item>
+          </DropdownMenu.Content>
+        </DropdownMenu.Portal>
+      </DropdownMenu.Root>
+    </div>
+  );
+}
+
+function Header() {
+  const { dict } = useTranslation();
+  const user = useSessionUser();
+  const isAdmin = user?.role === "ADMIN";
+
+  return (
+    <header className="sticky top-0 z-50 w-full border-b border-black/[0.06] dark:border-white/[0.08] bg-white/90 dark:bg-black/85 backdrop-blur-2xl transition-all duration-300">
+      <div className="mx-auto flex h-14 max-w-7xl items-center justify-between px-3 sm:px-6 lg:px-8">
+        <Link href="/" className="flex items-center gap-2 group shrink-0">
+          <OrbitFlowLogo variant="compact" size="sm" />
         </Link>
 
-        <nav className="hidden md:flex items-center gap-6 text-xs font-medium text-zinc-400">
-          <Link href="/" className="hover:text-white transition-colors">
-            {t("nav.overview", "Overview")}
+        <nav className="hidden lg:flex items-center gap-0.5 rounded-full p-1 bg-black/[0.03] dark:bg-[#181c24]/80 border border-black/[0.06] dark:border-white/[0.08] backdrop-blur-xl text-xs font-medium text-[#6e6e73] dark:text-[#e2e2e8]/75 shrink-0 h-9">
+          <Link
+            href="/"
+            className="inline-flex h-7 items-center px-2.5 2xl:px-3.5 rounded-full hover:text-[#1d1d1f] dark:hover:text-white hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition-all whitespace-nowrap shrink-0"
+          >
+            {dict.nav.overview}
           </Link>
-          <Link href="/studio" className="hover:text-white transition-colors">
-            {t("nav.studioIde", "Studio IDE")}
+          <Link
+            href="/dashboard"
+            className="inline-flex h-7 items-center px-2.5 2xl:px-3.5 rounded-full hover:text-[#1d1d1f] dark:hover:text-white hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition-all whitespace-nowrap shrink-0"
+          >
+            {dict.nav.dashboard}
           </Link>
-          <Link href="/samsung-s26-ultra" className="text-cyan-400 hover:text-cyan-300 font-semibold transition-colors flex items-center gap-1.5">
-            <span className="h-1.5 w-1.5 rounded-full bg-cyan-400 animate-pulse" />
-            <span>Galaxy S26 Ultra (Site Real)</span>
+          {isAdmin && (
+            <Link
+              href="/admin"
+              className="inline-flex h-7 items-center px-2.5 2xl:px-3.5 rounded-full text-[#0077b6] dark:text-[#00f3ff] hover:bg-[#00f3ff]/10 transition-all font-semibold whitespace-nowrap shrink-0"
+            >
+              {dict.nav.admin}
+            </Link>
+          )}
+          <Link
+            href="/studio"
+            className="inline-flex h-7 items-center px-2.5 2xl:px-3.5 rounded-full hover:text-[#1d1d1f] dark:hover:text-white hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition-all whitespace-nowrap shrink-0"
+          >
+            {dict.nav.studioIde}
+          </Link>
+          <Link
+            href="/#pricing"
+            className="inline-flex h-7 items-center px-2.5 2xl:px-3.5 rounded-full hover:text-[#1d1d1f] dark:hover:text-white hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition-all whitespace-nowrap shrink-0"
+          >
+            {dict.nav.pricing}
+          </Link>
+          <Link
+            href="/samsung-s26-ultra"
+            className="inline-flex h-7 items-center gap-1.5 px-2.5 2xl:px-3.5 rounded-full text-[#0077b6] dark:text-[#00f3ff] hover:text-[#005f92] dark:hover:text-[#66f8ff] hover:bg-[#2997ff]/10 transition-all whitespace-nowrap shrink-0"
+          >
+            <span className="h-1.5 w-1.5 rounded-full bg-[#2997ff] dark:bg-[#00f3ff] animate-pulse shrink-0" />
+            <span>{dict.nav.s26Brand}</span>
           </Link>
           <a
             href="https://github.com/viniciushzao/scrollworld-studio"
             target="_blank"
             rel="noreferrer"
-            className="hover:text-white transition-colors flex items-center gap-1"
+            className="inline-flex h-7 items-center gap-1 px-2.5 2xl:px-3.5 rounded-full hover:text-[#1d1d1f] dark:hover:text-white hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition-all whitespace-nowrap shrink-0"
           >
-            <span>{t("nav.docs", "Docs")}</span>
-            <ExternalLink className="h-3 w-3" />
+            <span>{dict.nav.docs}</span>
+            <ExternalLink className="h-3 w-3 opacity-60 shrink-0" />
           </a>
         </nav>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <ThemeToggle />
           <LanguageSwitcher />
+          <UserNav />
 
-          <Link href="/studio">
-            <Button size="sm" className="gap-2 shadow-cyan-500/20">
-              <Sparkles className="h-3.5 w-3.5" />
-              <span>{t("nav.launchStudio", "Launch Studio")}</span>
-            </Button>
+          <Link href="/studio" className="hidden lg:inline-flex shrink-0">
+            <button className="apple-button-primary h-8 px-3 text-xs flex items-center justify-center gap-1.5 shadow-md shadow-[#2997ff]/25 cursor-pointer whitespace-nowrap">
+              <OrbitFlowIcon size={14} />
+              <span>{dict.nav.launchStudio}</span>
+            </button>
           </Link>
+
+          <MobileNav isAdmin={isAdmin} />
         </div>
       </div>
     </header>
@@ -65,18 +209,18 @@ function Header() {
 }
 
 function Footer() {
-  const { t } = useTranslation();
+  const { dict } = useTranslation();
 
   return (
-    <footer className="border-t border-white/10 bg-zinc-950/80 py-8 text-center text-xs text-zinc-500">
-      <div className="mx-auto max-w-7xl px-4 flex flex-col sm:flex-row items-center justify-between gap-4">
-        <div className="flex items-center gap-2">
-          <span className="font-semibold text-zinc-300">ScrollWorld Studio</span>
-          <span>•</span>
-          <span>{t("footer.tagline", "Next-Gen Video Scrubbing Architecture")}</span>
+    <footer className="border-t border-black/[0.06] dark:border-white/[0.06] bg-white/70 dark:bg-black/80 py-8 sm:py-10 text-xs text-[#6e6e73] dark:text-[#86868b] backdrop-blur-xl">
+      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-center sm:text-left">
+        <div className="flex flex-col sm:flex-row items-center gap-2 sm:gap-2.5">
+          <OrbitFlowLogo variant="compact" size="sm" />
+          <span className="hidden sm:inline" aria-hidden="true">•</span>
+          <span>{dict.footer.tagline}</span>
         </div>
-        <div className="flex items-center gap-4 text-zinc-400 text-xs">
-          <span>{t("footer.sub", "Google Gemini 3.6 Flash • Nano Banana 2 Lite • Monid Seedance 2.0 • Blob Memory Seeking")}</span>
+        <div className="flex items-center justify-center sm:justify-end gap-4 text-[#6e6e73] dark:text-[#86868b] text-[11px] font-mono">
+          <span>{dict.footer.sub}</span>
         </div>
       </div>
     </footer>

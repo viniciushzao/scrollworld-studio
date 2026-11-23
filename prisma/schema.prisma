@@ -1,13 +1,41 @@
 // Prisma Schema for ScrollWorld Studio
-// Database: PostgreSQL
+// Database: PostgreSQL 16
+// Includes strict relational models, tenant isolation, and comprehensive indexing
 
 generator client {
   provider = "prisma-client-js"
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum Role {
+  GUEST
+  CREATOR
+  PRO
+  ADMIN
+}
+
+enum AccountStatus {
+  PENDENTE
+  ATIVO
+  BLOQUEADO
+}
+
+enum EmailDeliveryStatus {
+  QUEUED
+  SENT
+  DELIVERED
+  OPENED
+  SOFT_BOUNCE
+  HARD_BOUNCE
+  INVALID_EMAIL
+  SPAM_COMPLAINT
+  BLOCKED
+  ERROR
 }
 
 enum ProjectStatus {
@@ -61,6 +89,164 @@ enum LogLevel {
   DEBUG
 }
 
+enum WebhookStatus {
+  PENDING
+  PROCESSED
+  FAILED
+}
+
+model User {
+  id               String              @id @default(cuid())
+  name             String?
+  email            String?             @unique
+  emailVerified    DateTime?
+  emailVerifiedAt  DateTime?
+  status           AccountStatus       @default(PENDENTE)
+  image            String?
+  role             Role                @default(CREATOR)
+  stripeCustomerId String?             @unique
+  accounts         Account[]
+  sessions         Session[]
+  apiKeys          ApiKey[]
+  projects         Project[]
+  creditBalance    CreditBalance?
+  transactions     CreditTransaction[]
+  analyticsEvents  AnalyticsEvent[]
+  otpVerifications OtpVerification[]
+  emailDeliveryLogs EmailDeliveryLog[]
+  productEvents    ProductEventQueue[]
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+
+  @@index([role])
+  @@index([status])
+  @@index([createdAt])
+  @@map("users")
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+  @@map("accounts")
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+  @@map("verification_tokens")
+}
+
+model OtpVerification {
+  id          String    @id @default(cuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  email       String
+  codeHash    String
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(5)
+  expiresAt   DateTime
+  lastSentAt  DateTime  @default(now())
+  consumedAt  DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([userId])
+  @@index([email])
+  @@index([expiresAt])
+  @@map("otp_verifications")
+}
+
+model EmailDeliveryLog {
+  id                String              @id @default(cuid())
+  userId            String
+  user              User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  email             String
+  brevoMessageId    String              @unique
+  templateOrSubject String
+  status            EmailDeliveryStatus @default(QUEUED)
+  rawWebhookPayload Json?
+  errorReason       String?
+  updatedAt         DateTime            @updatedAt
+  createdAt         DateTime            @default(now())
+
+  @@index([userId])
+  @@index([email])
+  @@index([status])
+  @@index([createdAt])
+  @@map("email_delivery_logs")
+}
+
+model ApiKey {
+  id         String    @id @default(cuid())
+  key        String    @unique
+  name       String
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lastUsedAt DateTime?
+  expiresAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([userId])
+  @@index([key])
+  @@index([createdAt])
+  @@map("api_keys")
+}
+
+model CreditBalance {
+  id        String   @id @default(cuid())
+  userId    String   @unique
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  balance   Float    @default(0.00)
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+  @@map("credit_balances")
+}
+
+model CreditTransaction {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  amount      Float
+  description String
+  referenceId String?
+  createdAt   DateTime @default(now())
+
+  @@unique([userId, referenceId])
+  @@index([userId])
+  @@index([userId, createdAt])
+  @@index([createdAt])
+  @@map("credit_transactions")
+}
+
 model Brand {
   id             String    @id @default(cuid())
   name           String
@@ -77,15 +263,20 @@ model Brand {
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
+  @@index([createdAt])
   @@map("brands")
 }
 
 model Project {
   id                String          @id @default(cuid())
+  userId            String?
+  user              User?           @relation(fields: [userId], references: [id], onDelete: Cascade)
   title             String
   slug              String          @unique
   description       String?
   status            ProjectStatus   @default(DRAFT)
+  isPublic          Boolean         @default(false)
+  creationMode      String          @default("prompt")
   artStyle          String          @default("hyper-realistic")
   cameraMotion      String          @default("forward-dive")
   aspectRatio       String          @default("16:9")
@@ -102,11 +293,17 @@ model Project {
 
   scenes            Scene[]
   generationJobs    GenerationJob[]
+  analyticsEvents   AnalyticsEvent[]
 
   createdAt         DateTime        @default(now())
   updatedAt         DateTime        @updatedAt
 
+  @@index([userId])
+  @@index([userId, status])
+  @@index([userId, updatedAt(sort: Desc)])
   @@index([status])
+  @@index([slug])
+  @@index([brandId])
   @@index([createdAt])
   @@map("projects")
 }
@@ -124,11 +321,14 @@ model Scene {
   cameraMovement  String       @default("forward-dive")
   focalPoint      String?
   
-  stillPosterUrl  String?
-  stillPrompt     String?
-  knockoutUrl     String?
-  videoDesktopUrl String?
-  videoMobileUrl  String?
+  stillPosterUrl      String?
+  stillPrompt         String?
+  knockoutUrl         String?
+  firstFramePosterUrl String?
+  lastFramePosterUrl  String?
+  connectorVideoUrl   String?
+  videoDesktopUrl     String?
+  videoMobileUrl      String?
   
   diveScrollPx    Int          @default(1200)
   lingerFactor    Float        @default(0.3)
@@ -145,7 +345,11 @@ model Scene {
   createdAt       DateTime     @default(now())
   updatedAt       DateTime     @updatedAt
 
+  @@unique([projectId, order])
+  @@index([projectId])
   @@index([projectId, order])
+  @@index([status])
+  @@index([createdAt])
   @@map("scenes")
 }
 
@@ -176,7 +380,11 @@ model VideoClip {
   createdAt        DateTime    @default(now())
   updatedAt        DateTime    @updatedAt
 
+  @@unique([sceneId, type])
+  @@index([sceneId])
   @@index([sceneId, type])
+  @@index([status])
+  @@index([createdAt])
   @@map("video_clips")
 }
 
@@ -205,7 +413,9 @@ model GenerationJob {
   createdAt        DateTime     @default(now())
   updatedAt        DateTime     @updatedAt
 
+  @@index([projectId])
   @@index([projectId, status])
+  @@index([status])
   @@index([createdAt])
   @@map("generation_jobs")
 }
@@ -221,6 +431,185 @@ model JobLog {
   metadata  Json?
   timestamp DateTime      @default(now())
 
+  @@index([jobId])
   @@index([jobId, timestamp])
+  @@index([timestamp])
   @@map("job_logs")
 }
+
+model WebhookEvent {
+  id          String        @id @default(cuid())
+  provider    String        // "stripe" | "monid" | "custom"
+  eventType   String
+  eventId     String?
+  payload     Json
+  status      WebhookStatus @default(PENDING)
+  processedAt DateTime?
+  error       String?
+  attempts    Int           @default(0)
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  @@unique([provider, eventId])
+  @@index([provider, eventType])
+  @@index([status])
+  @@index([createdAt])
+  @@map("webhook_events")
+}
+
+model AnalyticsEvent {
+  id        String   @id @default(cuid())
+  projectId String?
+  project   Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  eventType String   // "page_view" | "scrub" | "dwell" | "cta_click" | "export"
+  eventData Json?
+  sessionId String?
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  @@index([projectId])
+  @@index([userId])
+  @@index([eventType])
+  @@index([eventType, createdAt])
+  @@index([createdAt])
+  @@map("analytics_events")
+}
+
+// ============================================================================
+// COMMERCIAL AUTONOMOUS SYSTEM & AI AGENTS (SPEC-comercial-area)
+// ============================================================================
+
+enum CommercialEventName {
+  SIGNUP
+  FIRST_VALUE_ACHIEVED
+  CHECKOUT_STARTED
+  PAYMENT_SUCCESS
+  UI_ERROR
+  PAGE_ABANDON
+  HIGH_USAGE_THRESHOLD
+}
+
+enum CommercialAgentName {
+  DATA_ANALYST     @map("data-analyst")
+  GROWTH_PM        @map("growth-pm")
+  UX_SWE_OPTIMIZER @map("ux-swe-optimizer")
+  SALES_ASSIST     @map("sales-assist")
+  INSIDE_SALES_AE  @map("inside-sales-ae")
+}
+
+enum AgentThinkingLevel {
+  LOW    @map("low")
+  MEDIUM @map("medium")
+  HIGH   @map("high")
+}
+
+enum AgentLogStatus {
+  SUCCESS
+  ERROR
+  AWAITING_APPROVAL
+}
+
+enum AgentApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum AgentActionType {
+  EMAIL_DISPATCH
+  SALES_PROPOSAL
+  GITHUB_PR
+}
+
+model ProductEventQueue {
+  id               String   @id @default(cuid())
+  userId           String?  @map("user_id")
+  user             User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userEmail        String?  @map("user_email")
+  companyDomain    String?  @map("company_domain")
+  eventName        String   @map("event_name")
+  metadataJson     Json?    @map("metadata_json")
+  processedByAgent Boolean  @default(false) @map("processed_by_agent")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  @@index([eventName])
+  @@index([processedByAgent])
+  @@index([createdAt])
+  @@index([userId])
+  @@map("product_events_queue")
+}
+
+model AgentHeartbeat {
+  id              String   @id @default(cuid())
+  machineName     String   @map("machine_name")
+  lastPingAt      DateTime @default(now()) @map("last_ping_at")
+  ipHash          String   @map("ip_hash")
+  monthlySpendUsd Decimal  @default(0.0) @db.Decimal(10, 2) @map("monthly_spend_usd")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  @@index([lastPingAt])
+  @@map("agent_heartbeat")
+}
+
+model AgentLog {
+  id                    String   @id @default(cuid())
+  interactionId         String   @map("interaction_id")
+  previousInteractionId String?  @map("previous_interaction_id")
+  agentName             String   @map("agent_name")
+  thinkingLevel         String   @default("low") @map("thinking_level")
+  eventTrigger          String   @map("event_trigger")
+  actionSummary         String   @db.Text @map("action_summary")
+  outputPayloadJson     Json?    @map("output_payload_json")
+  tokensInput           Int      @default(0) @map("tokens_input")
+  tokensOutput          Int      @default(0) @map("tokens_output")
+  costUsd               Decimal  @default(0.0) @db.Decimal(10, 6) @map("cost_usd")
+  status                String   @default("SUCCESS") @map("status")
+  createdAt             DateTime @default(now()) @map("created_at")
+
+  @@index([agentName])
+  @@index([status])
+  @@index([createdAt])
+  @@index([interactionId])
+  @@map("agent_logs")
+}
+
+model AgentApproval {
+  id                String    @id @default(cuid())
+  agentName         String    @map("agent_name")
+  actionType        String    @map("action_type")
+  title             String    @map("title")
+  description       String    @db.Text @map("description")
+  payloadJson       Json      @map("payload_json")
+  status            String    @default("PENDING") @map("status")
+  decidedAt         DateTime? @map("decided_at")
+  executedByLocalPc Boolean   @default(false) @map("executed_by_local_pc")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  @@index([status])
+  @@index([agentName])
+  @@index([actionType])
+  @@index([createdAt])
+  @@map("agent_approvals")
+}
+
+model CommercialMetricsSnapshot {
+  id                String   @id @default(cuid())
+  ttvMinutes        Decimal  @default(0.0) @db.Decimal(10, 2) @map("ttv_minutes")
+  freeToPaidRate    Decimal  @default(0.0) @db.Decimal(5, 2) @map("free_to_paid_rate")
+  winRate           Decimal  @default(0.0) @db.Decimal(5, 2) @map("win_rate")
+  newMrrUsd         Decimal  @default(0.0) @db.Decimal(12, 2) @map("new_mrr_usd")
+  acvUsd            Decimal  @default(0.0) @db.Decimal(12, 2) @map("acv_usd")
+  cacUsd            Decimal  @default(0.0) @db.Decimal(10, 2) @map("cac_usd")
+  ltvCacRatio       Decimal  @default(0.0) @db.Decimal(6, 2) @map("ltv_cac_ratio")
+  fixedToolsCostUsd Decimal  @default(0.00) @db.Decimal(10, 2) @map("fixed_tools_cost_usd")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  @@index([updatedAt])
+  @@map("commercial_metrics_snapshot")
+}
+

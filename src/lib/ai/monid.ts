@@ -1,175 +1,115 @@
 /**
- * Monid API Client (ByteDance Seedance 2.0)
- * Video chain generator with frame conditioning, real execution, defensive parser, and error handling.
+ * Monid REST API Client (ByteDance Seedance 2.0 & Kling 3.0 Fallback)
+ * Enterprise AI Video Engine for ScrollWorld Studio
  */
 
-import { exec } from "child_process";
 import * as fs from "fs";
 import * as path from "path";
-import * as os from "os";
 import {
   VideoGenerationTaskRequest,
   VideoTaskStatus,
   SfsUploadResult,
 } from "../types/pipeline";
+import {
+  DEFAULT_MONID_BASE_URL,
+  MODEL_SEEDANCE_2_0,
+  MODEL_KLING_3_0,
+  MonidApiClientOptions,
+  MonidHealthStatus,
+  VideoTaskSubmissionResult,
+  PollTaskOptions,
+  GenerateDiveOptions,
+  GenerateConnectorOptions,
+} from "./monid-types";
+import {
+  pollMonidTask,
+  createTimeoutSignal,
+  extractMonidVideoUrl,
+} from "./monid-polling";
+import {
+  checkMonidApiHealth,
+  buildGenerationPayload,
+} from "./monid-cli";
 
-export function extractMonidVideoUrl(data: any): string | null {
-  if (!data) return null;
+export * from "./monid-types";
+export * from "./monid-polling";
+export * from "./monid-cli";
 
-  const directCandidates = [
-    data.output?.content?.video_url,
-    data.output?.video_url,
-    data.output?.content?.[0]?.video_url,
-    data.output?.content?.[0]?.url,
-    data.output?.content?.[0]?.image_url?.url,
-    data.result?.content?.video_url,
-    data.result?.content?.[0]?.video_url,
-    data.result?.video_url,
-    data.result?.url,
-    data.content?.video_url,
-    data.content?.[0]?.video_url,
-    data.video_url,
-    data.videoUrl,
-    data.output_url,
-    data.outputUrl,
-    data.rawOutputUrl,
-    data.url,
-    data.download_url,
-    data.downloadUrl,
-    data.media_url,
-    data.mediaUrl,
-    data.file_url,
-    data.fileUrl,
-  ];
+export function normalizeBaseUrl(rawUrl?: string): string {
+  const url = (
+    rawUrl ||
+    process.env.MONID_API_URL ||
+    process.env.MONID_API_BASE_URL ||
+    DEFAULT_MONID_BASE_URL
+  )
+    .trim()
+    .replace(/\/+$/, "");
 
-  for (const candidate of directCandidates) {
-    if (typeof candidate === "string" && isValidVideoUrl(candidate)) {
-      return candidate.trim();
-    }
+  if (!url.endsWith("/v1") && !url.includes("/v1/")) {
+    return `${url}/v1`;
   }
-
-  const visited = new Set<any>();
-
-  function isValidVideoUrl(str: string): boolean {
-    if (typeof str !== "string") return false;
-    const s = str.trim();
-    if (!s.startsWith("http://") && !s.startsWith("https://")) return false;
-    const lower = s.toLowerCase();
-    return (
-      lower.includes(".mp4") ||
-      lower.includes(".mov") ||
-      lower.includes(".webm") ||
-      lower.includes(".m3u8") ||
-      lower.includes("seedance") ||
-      lower.includes("dreamina") ||
-      lower.includes("volces.com") ||
-      lower.includes("tos-") ||
-      lower.includes("video") ||
-      lower.includes("monid")
-    );
-  }
-
-  function deepFind(node: any, depth = 0): string | null {
-    if (!node || typeof node !== "object" || depth > 12 || visited.has(node)) {
-      return null;
-    }
-    visited.add(node);
-
-    if (Array.isArray(node)) {
-      for (const item of node) {
-        if (typeof item === "string" && isValidVideoUrl(item)) {
-          return item.trim();
-        }
-        const found = deepFind(item, depth + 1);
-        if (found) return found;
-      }
-      return null;
-    }
-
-    const priorityKeys = [
-      "video_url",
-      "videoUrl",
-      "output_url",
-      "outputUrl",
-      "download_url",
-      "downloadUrl",
-      "rawOutputUrl",
-      "media_url",
-      "mediaUrl",
-      "file_url",
-      "fileUrl",
-      "url",
-      "src",
-      "video",
-    ];
-
-    for (const key of priorityKeys) {
-      if (typeof node[key] === "string" && isValidVideoUrl(node[key])) {
-        return node[key].trim();
-      }
-    }
-
-    for (const [, val] of Object.entries(node)) {
-      if (typeof val === "string" && isValidVideoUrl(val)) {
-        return val.trim();
-      }
-    }
-
-    for (const [, val] of Object.entries(node)) {
-      if (typeof val === "object" && val !== null) {
-        const found = deepFind(val, depth + 1);
-        if (found) return found;
-      }
-    }
-
-    return null;
-  }
-
-  return deepFind(data);
+  return url;
 }
 
 export class MonidApiClient {
   private apiKey: string;
+  private baseUrl: string;
+  private timeoutMs: number;
+  private maxRetries: number;
+  private initialPollIntervalMs: number;
+  private maxPollIntervalMs: number;
+  private backoffFactor: number;
+  private pollTimeoutMs: number;
   private videosDir: string;
 
-  constructor(apiKey?: string) {
-    this.apiKey = apiKey || process.env.MONID_API_KEY || "";
-    this.videosDir = path.join(process.cwd(), "public", "generated", "videos");
+  constructor(optionsOrApiKey?: string | MonidApiClientOptions, legacyBaseUrl?: string) {
+    if (typeof optionsOrApiKey === "string" || legacyBaseUrl !== undefined) {
+      this.apiKey = optionsOrApiKey ? String(optionsOrApiKey) : process.env.MONID_API_KEY || "";
+      this.baseUrl = normalizeBaseUrl(
+        legacyBaseUrl || process.env.MONID_API_URL || process.env.MONID_API_BASE_URL
+      );
+      this.timeoutMs = 30000;
+      this.maxRetries = 3;
+      this.initialPollIntervalMs = 2000;
+      this.maxPollIntervalMs = 8000;
+      this.backoffFactor = 1.5;
+      this.pollTimeoutMs = 600000;
+    } else {
+      const opts = optionsOrApiKey || {};
+      this.apiKey = opts.apiKey !== undefined ? opts.apiKey : process.env.MONID_API_KEY || "";
+      this.baseUrl = normalizeBaseUrl(
+        opts.baseUrl || process.env.MONID_API_URL || process.env.MONID_API_BASE_URL
+      );
+      this.timeoutMs = opts.timeoutMs ?? 30000;
+      this.maxRetries = opts.maxRetries ?? 3;
+      this.initialPollIntervalMs = opts.initialPollIntervalMs ?? 2000;
+      this.maxPollIntervalMs = opts.maxPollIntervalMs ?? 8000;
+      this.backoffFactor = opts.backoffFactor ?? 1.5;
+      this.pollTimeoutMs = opts.pollTimeoutMs ?? 600000;
+    }
 
+    this.videosDir = path.join(process.cwd(), "public", "generated", "videos");
     if (!fs.existsSync(this.videosDir)) {
-      fs.mkdirSync(this.videosDir, { recursive: true });
+      try {
+        fs.mkdirSync(this.videosDir, { recursive: true });
+      } catch {}
     }
   }
 
-  public async checkHealth(): Promise<{ status: "healthy" | "unhealthy"; balanceUsd?: number; message: string }> {
-    return new Promise((resolve) => {
-      exec("monid balance", (err, stdout, stderr) => {
-        if (err && !stdout) {
-          resolve({
-            status: "unhealthy",
-            message: `Monid CLI failed: ${stderr || err.message}`,
-          });
-          return;
-        }
+  public getApiKey(): string {
+    return this.apiKey;
+  }
 
-        const match = (stdout || "").match(/Balance:\\s*\\$([0-9.]+)\\s*USD/i);
-        const balance = match ? parseFloat(match[1]) : 0.0;
+  public getBaseUrl(): string {
+    return this.baseUrl;
+  }
 
-        if (balance <= 0) {
-          resolve({
-            status: "unhealthy",
-            balanceUsd: balance,
-            message: `Saldo insuficiente na carteira Monid ($${balance.toFixed(2)} USD). Recarregue em https://app.monid.ai/wallet para gerar vídeos com Seedance 2.0.`,
-          });
-        } else {
-          resolve({
-            status: "healthy",
-            balanceUsd: balance,
-            message: `Monid Seedance 2.0 ativo. Saldo da carteira: $${balance.toFixed(2)} USD.`,
-          });
-        }
-      });
-    });
+  public isConfigured(): boolean {
+    return Boolean(this.apiKey && this.apiKey.trim().length > 0);
+  }
+
+  public async checkHealth(): Promise<MonidHealthStatus> {
+    return checkMonidApiHealth(this.baseUrl, this.apiKey);
   }
 
   public async uploadToSfsWorkspace(
@@ -182,182 +122,222 @@ export class MonidApiClient {
       fs.mkdirSync(framesDir, { recursive: true });
     }
 
-    const localPath = path.join(framesDir, fileName);
+    const sanitizedFileName = path.basename(fileName).replace(/[^a-zA-Z0-9_.-]/g, "");
+    const localPath = path.join(framesDir, sanitizedFileName);
     fs.writeFileSync(localPath, Buffer.from(fileBuffer));
 
-    const publicUrl = `/generated/frames/${fileName}`;
-
     return {
-      sfsUri: `sfs://frames/${fileName}`,
-      publicUrl,
+      sfsUri: `sfs://frames/${sanitizedFileName}`,
+      publicUrl: `/generated/frames/${sanitizedFileName}`,
       fileSizeBytes: fileBuffer.length,
       mimeType,
     };
   }
 
-  public async submitVideoTask(
-    req: VideoGenerationTaskRequest
-  ): Promise<{ taskId: string; model: "seedance-2.0" }> {
-    const contentItems: any[] = [
-      { type: "text", text: req.prompt },
-    ];
-
-    if (req.startImageUrl && (req.startImageUrl.startsWith("http://") || req.startImageUrl.startsWith("https://") || req.startImageUrl.startsWith("asset://"))) {
-      contentItems.push({
-        type: "image_url",
-        image_url: { url: req.startImageUrl },
-        role: "first_frame",
-      });
-    }
-
-    if (req.endImageUrl && (req.endImageUrl.startsWith("http://") || req.endImageUrl.startsWith("https://") || req.endImageUrl.startsWith("asset://"))) {
-      contentItems.push({
-        type: "image_url",
-        image_url: { url: req.endImageUrl },
-        role: "last_frame",
-      });
-    }
-
-    const payload = {
-      content: contentItems,
-      resolution: req.quality === "1080p" ? "1080p" : "720p",
-      duration: req.durationSeconds ? Math.min(15, Math.max(4, Math.round(req.durationSeconds))) : 4,
-      ratio: req.aspectRatio || "16:9",
-      generate_audio: false,
-    };
-
-    const tempDir = process.platform === "win32" 
-      ? path.join("C:", "Users", "Public", "scroll_temp")
-      : path.join(os.tmpdir(), "scroll_temp");
-    if (!fs.existsSync(tempDir)) {
-      fs.mkdirSync(tempDir, { recursive: true });
-    }
-    const tempFile = path.join(tempDir, `monid_task_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.json`);
-    fs.writeFileSync(tempFile, JSON.stringify(payload, null, 2), "utf8");
-
-    const cmd = `monid run -p bytedance -e /v1/video/seedance-2.0 -f "${tempFile}" -j`;
-
-    return new Promise((resolve, reject) => {
-      exec(cmd, (err, stdout, stderr) => {
-        try {
-          if (fs.existsSync(tempFile)) fs.unlinkSync(tempFile);
-        } catch {}
-
-        if (stdout) {
-          try {
-            const json = JSON.parse(stdout);
-
-            if (json.status === "BLOCKED") {
-              reject(new Error(`[Monid Seedance 2.0] ${json.reason || "Execução bloqueada por saldo insuficiente. Recarregue em https://app.monid.ai/wallet"}`));
-              return;
-            }
-
-            const runId = json.runId || json.id || json.run_id;
-            if (!runId) {
-              reject(new Error(`Monid CLI missing runId: ${stdout}`));
-              return;
-            }
-
-            resolve({ taskId: runId, model: "seedance-2.0" });
-          } catch (e: any) {
-            reject(new Error(`Failed to parse Monid response: ${e?.message}. Output: ${stdout}`));
-          }
-        } else {
-          reject(new Error(`Monid CLI Seedance 2.0 task submission failed: ${stderr || err?.message}`));
-        }
-      });
+  private async postJsonTask(
+    url: string,
+    payload: Record<string, unknown>,
+    signal?: AbortSignal,
+    extraHeaders?: Record<string, string>
+  ): Promise<{ ok: boolean; status: number; taskId?: string; errorText: string }> {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${this.apiKey}`,
+        "Content-Type": "application/json",
+        "User-Agent": "ScrollWorld-Studio/1.0",
+        ...extraHeaders,
+      },
+      body: JSON.stringify(payload),
+      signal: createTimeoutSignal(30_000, signal),
     });
+
+    if (res.ok) {
+      const data = (await res.json()) as { runId?: string; id?: string; taskId?: string; run_id?: string };
+      const taskId = data.runId || data.id || data.taskId || data.run_id;
+      if (taskId) return { ok: true, status: res.status, taskId, errorText: "" };
+      return { ok: false, status: res.status, errorText: "Monid API returned 2xx without runId" };
+    }
+
+    const errorText = await res.text().catch(() => "");
+    return { ok: false, status: res.status, errorText };
+  }
+
+  public async submitVideoTask(
+    req: VideoGenerationTaskRequest,
+    options?: { signal?: AbortSignal }
+  ): Promise<VideoTaskSubmissionResult> {
+    if (!this.apiKey) {
+      if (process.env.NODE_ENV === "production" || req.disallowMockFallback) {
+        throw new Error("MONID_API_KEY is not configured.");
+      }
+      return {
+        taskId: `mock_monid_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+        model: MODEL_SEEDANCE_2_0,
+        provider: "seedance-2.0",
+      };
+    }
+
+    if (options?.signal?.aborted) {
+      throw new Error("Video generation task submission was cancelled");
+    }
+
+    const preferredModel = req.preferredModel || "seedance-2.0";
+    const primaryModelId = preferredModel.includes("kling") ? MODEL_KLING_3_0 : MODEL_SEEDANCE_2_0;
+    const primaryProvider = primaryModelId === MODEL_KLING_3_0 ? "kling-3.0" : "seedance-2.0";
+    const providerSlug = primaryModelId === MODEL_KLING_3_0 ? "kuaishou" : "bytedance";
+    const endpointPath = primaryModelId === MODEL_KLING_3_0 ? "/v1/video/kling-v3.0" : "/v1/video/seedance-2.0";
+    const seedanceBody = buildGenerationPayload(req, primaryModelId, { includeModelField: false });
+
+    try {
+      const runResult = await this.postJsonTask(
+        `${this.baseUrl}/run`,
+        { provider: providerSlug, endpoint: endpointPath, input: { body: seedanceBody } },
+        options?.signal,
+        { "X-Monid-Client": "cli" }
+      );
+      if (runResult.ok && runResult.taskId) {
+        return { taskId: runResult.taskId, model: primaryModelId, provider: primaryProvider };
+      }
+
+      if (runResult.status === 404 && this.apiKey.startsWith("sk_")) {
+        const legacyPayload = buildGenerationPayload(req, primaryModelId, { includeModelField: true });
+        const legacyRes = await this.postJsonTask(`${this.baseUrl}/video/generations`, legacyPayload, options?.signal);
+        if (legacyRes.ok && legacyRes.taskId) {
+          return { taskId: legacyRes.taskId, model: primaryModelId, provider: primaryProvider };
+        }
+        const isLegacyFailover =
+          (legacyRes.status === 429 || legacyRes.status >= 500) && primaryModelId === MODEL_SEEDANCE_2_0;
+        if (isLegacyFailover) {
+          const fbPayload = buildGenerationPayload(req, MODEL_KLING_3_0, { includeModelField: true });
+          const fbRes = await this.postJsonTask(`${this.baseUrl}/video/generations`, fbPayload, options?.signal);
+          if (fbRes.ok && fbRes.taskId) {
+            return {
+              taskId: fbRes.taskId,
+              model: MODEL_KLING_3_0,
+              provider: "kling-3.0",
+              failoverTriggered: true,
+              failoverReason: `Seedance 2.0 returned HTTP ${legacyRes.status}: ${legacyRes.errorText.slice(0, 120)}`,
+            };
+          }
+        }
+        throw new Error(`[Monid Seedance 2.0] API error HTTP ${legacyRes.status}: ${legacyRes.errorText}`);
+      }
+
+      const lowerErr = runResult.errorText.toLowerCase();
+      const isRateLimitedOrServer =
+        runResult.status === 429 ||
+        runResult.status >= 500 ||
+        lowerErr.includes("rate limit") ||
+        lowerErr.includes("capacity");
+
+      if (isRateLimitedOrServer && primaryModelId === MODEL_SEEDANCE_2_0) {
+        const fbBody = buildGenerationPayload(req, MODEL_KLING_3_0, { includeModelField: false });
+        const fbRun = await this.postJsonTask(
+          `${this.baseUrl}/run`,
+          { provider: "kuaishou", endpoint: "/v1/video/kling-v3.0", input: { body: fbBody } },
+          options?.signal,
+          { "X-Monid-Client": "cli" }
+        );
+        if (fbRun.ok && fbRun.taskId) {
+          return {
+            taskId: fbRun.taskId,
+            model: MODEL_KLING_3_0,
+            provider: "kling-3.0",
+            failoverTriggered: true,
+            failoverReason: `Seedance 2.0 returned HTTP ${runResult.status}: ${runResult.errorText.slice(0, 120)}`,
+          };
+        }
+      }
+
+      throw new Error(`[Monid Seedance 2.0] API error HTTP ${runResult.status}: ${runResult.errorText}`);
+    } catch (err: unknown) {
+      const errObj = err instanceof Error ? err : new Error(String(err));
+      if (options?.signal?.aborted) {
+        throw new Error("Video generation task submission was cancelled");
+      }
+      if (errObj.name === "AbortError" || errObj.name === "TimeoutError") {
+        throw new Error("Monid API request timed out after 30s");
+      }
+      throw errObj;
+    }
   }
 
   public async pollTaskStatus(
     taskId: string,
-    onProgress?: (percent: number, status: string) => void
+    optionsOrProgress?: PollTaskOptions | ((percent: number, status: string) => void)
   ): Promise<VideoTaskStatus> {
-    const maxAttempts = 120;
-    const intervalMs = 5000;
+    return pollMonidTask(
+      {
+        apiKey: this.apiKey,
+        baseUrl: this.baseUrl,
+        videosDir: this.videosDir,
+        initialIntervalMs: this.initialPollIntervalMs,
+        maxIntervalMs: this.maxPollIntervalMs,
+        backoffFactor: this.backoffFactor,
+        pollTimeoutMs: this.pollTimeoutMs,
+      },
+      taskId,
+      optionsOrProgress
+    );
+  }
 
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      const statusResult = await new Promise<any>((resolve, reject) => {
-        exec(`monid runs get -r "${taskId}" -j`, (err, stdout, stderr) => {
-          if (stdout) {
-            try {
-              resolve(JSON.parse(stdout));
-            } catch (e) {
-              reject(e);
-            }
-          } else {
-            reject(new Error(`Failed to fetch Monid run ${taskId}: ${stderr || err?.message}`));
-          }
-        });
-      });
+  public async generateDive(options: GenerateDiveOptions): Promise<VideoTaskStatus> {
+    const task = await this.submitVideoTask(
+      {
+        prompt: options.prompt,
+        startImageUrl: options.startImageUrl,
+        durationSeconds: options.durationSeconds ?? 4,
+        quality: options.quality ?? "1080p",
+        aspectRatio: options.aspectRatio ?? "16:9",
+        preferredModel: options.preferredModel ?? "seedance-2.0",
+        type: "dive",
+      },
+      { signal: options.signal }
+    );
 
-      const state = (statusResult.status || statusResult.state || "running").toLowerCase();
-      const progressPercent = Math.min(95, Math.round((attempt / maxAttempts) * 100));
+    return this.pollTaskStatus(task.taskId, {
+      onProgress: options.onProgress,
+      signal: options.signal,
+    });
+  }
 
-      if (onProgress) {
-        onProgress(progressPercent, state);
-      }
+  public async generateConnector(options: GenerateConnectorOptions): Promise<VideoTaskStatus> {
+    const prompt =
+      options.prompt ||
+      "Seamless cinematic camera transition between scenes, continuous forward gliding camera, 60fps match cut.";
 
-      if (state === "completed" || state === "succeeded" || state === "done") {
-        const remoteVideoUrl = extractMonidVideoUrl(statusResult);
+    const task = await this.submitVideoTask(
+      {
+        prompt,
+        startImageUrl: options.fromImageUrl,
+        endImageUrl: options.toImageUrl,
+        durationSeconds: options.durationSeconds ?? 4,
+        quality: options.quality ?? "1080p",
+        aspectRatio: options.aspectRatio ?? "16:9",
+        preferredModel: options.preferredModel ?? "seedance-2.0",
+        type: "connector",
+      },
+      { signal: options.signal }
+    );
 
-        if (!remoteVideoUrl) {
-          throw new Error(
-            `Monid task ${taskId} completed but output video_url is missing: ${JSON.stringify(statusResult.output || statusResult)}`
-          );
-        }
-
-        const localFileName = `seedance_${taskId}.mp4`;
-        const localFilePath = path.join(this.videosDir, localFileName);
-
-        let downloadSuccess = false;
-        for (let dlAttempt = 1; dlAttempt <= 3; dlAttempt++) {
-          try {
-            const videoResponse = await fetch(remoteVideoUrl);
-            if (videoResponse.ok) {
-              const videoBuffer = await videoResponse.arrayBuffer();
-              fs.writeFileSync(localFilePath, Buffer.from(videoBuffer));
-              downloadSuccess = true;
-              break;
-            }
-          } catch {
-            // Retry
-          }
-          if (dlAttempt < 3) await new Promise((r) => setTimeout(r, 1500));
-        }
-
-        const publicVideoUrl = downloadSuccess && fs.existsSync(localFilePath)
-          ? `/generated/videos/${localFileName}`
-          : remoteVideoUrl;
-
-        return {
-          taskId,
-          status: "COMPLETED",
-          progressPercent: 100,
-          videoUrl: publicVideoUrl,
-          rawOutputUrl: remoteVideoUrl,
-          model: statusResult.output?.model || "seedance-2.0",
-          costUsd: statusResult.cost?.value || 0.28,
-        };
-      }
-
-      if (state === "failed" || state === "error" || state === "rejected" || state === "blocked") {
-        const errorMsg = statusResult.reason || statusResult.error?.message || statusResult.error || "Monid Video Generation Failed";
-        throw new Error(`[Monid Seedance 2.0] ${errorMsg}`);
-      }
-
-      await new Promise((r) => setTimeout(r, intervalMs));
-    }
-
-    throw new Error(`Monid Video Generation Task ${taskId} timed out after 10 minutes.`);
+    return this.pollTaskStatus(task.taskId, {
+      onProgress: options.onProgress,
+      signal: options.signal,
+    });
   }
 
   public async generateVideoChainClip(
     req: VideoGenerationTaskRequest,
-    onProgress?: (percent: number, status: string) => void
+    optionsOrProgress?: PollTaskOptions | ((percent: number, status: string) => void)
   ): Promise<VideoTaskStatus> {
-    const task = await this.submitVideoTask(req);
-    return await this.pollTaskStatus(task.taskId, onProgress);
+    const options: PollTaskOptions =
+      typeof optionsOrProgress === "function"
+        ? { onProgress: optionsOrProgress }
+        : optionsOrProgress || {};
+
+    const task = await this.submitVideoTask(req, { signal: options.signal });
+    return this.pollTaskStatus(task.taskId, options);
   }
 }
 

@@ -1,5 +1,27 @@
 import { StudioProject, GenerationTelemetryEvent, ArtStylePreset, CameraMotion } from "@/lib/types/studio";
-import { SAMPLE_WORLDS } from "@/lib/data/sample-worlds";
+import {
+  mapDBToStudio,
+  mapStudioToDBPayload,
+  getLocalProjects,
+  getProjects,
+  getProjectById,
+  saveLocalProject,
+  removeLocalProject,
+  fetchProjects,
+  fetchProjectById,
+  deleteProject,
+  RawDBProject,
+} from "./studio-storage";
+import { subscribeToTelemetry, TelemetrySubscriptionOptions } from "./studio-sse";
+import {
+  checkSystemHealth,
+  getUserCredits,
+  topUpCredits,
+  createCheckoutSession,
+  openCustomerPortal,
+  HealthCheckResponse,
+  UserCreditsResponse,
+} from "./studio-billing";
 
 export interface CreateProjectPayload {
   brandUrl?: string;
@@ -10,276 +32,570 @@ export interface CreateProjectPayload {
   aspectRatio?: "16:9" | "9:16";
 }
 
-export interface HealthCheckResponse {
-  healthy: boolean;
-  timestamp: string;
-  checks: {
-    gemini: { status: string; message: string; latencyMs?: number };
-    monid: { status: string; hasApiKey: boolean; balanceUsd?: number; message: string };
-    ffmpeg: { status: string; message: string };
-    storage: { status: string; message: string };
-  };
-  errors: string[];
+export type AutosaveStatus = "idle" | "saving" | "saved" | "error";
+export type { TelemetrySubscriptionOptions, HealthCheckResponse, UserCreditsResponse };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function isAbortError(err: unknown): boolean {
+  if (err instanceof Error && err.name === "AbortError") return true;
+  return typeof DOMException !== "undefined" && err instanceof DOMException && err.name === "AbortError";
+}
+
+function extractStringField(obj: Record<string, unknown>, key: string): string | undefined {
+  const val = obj[key];
+  return typeof val === "string" ? val : undefined;
+}
+
+/** Enterprise Studio Client for ScrollWorld Studio */
 export class StudioClient {
-  /**
-   * Run pre-flight health check before any generation
-   */
-  static async checkSystemHealth(): Promise<HealthCheckResponse> {
-    try {
-      const res = await fetch("/api/health");
-      const data = await res.json();
-      return data;
-    } catch (e: any) {
-      return {
-        healthy: false,
-        timestamp: new Date().toISOString(),
-        checks: {
-          gemini: { status: "unhealthy", message: "Failed to query /api/health endpoint." },
-          monid: { status: "unhealthy", hasApiKey: false, message: "Health check unreachable." },
-          ffmpeg: { status: "unhealthy", message: "Health check unreachable." },
-          storage: { status: "unhealthy", message: "Health check unreachable." },
-        },
-        errors: [`Health check failed: ${e?.message || e}`],
-      };
+  private static autosaveTimer: ReturnType<typeof setTimeout> | null = null;
+  private static pendingProject: StudioProject | null = null;
+  private static autosaveStatus: AutosaveStatus = "idle";
+  private static autosaveListeners: Set<(status: AutosaveStatus) => void> = new Set();
+  private static autosaveProjectListeners: Set<(project: StudioProject) => void> = new Set();
+  private static readonly DEFAULT_AUTOSAVE_DEBOUNCE_MS = 800;
+  private static saveSequenceId: number = 0;
+  private static projectSaveSeq: Map<string, number> = new Map();
+  private static autosaveProjectControllers: Map<string, AbortController> = new Map();
+  private static inFlightSavePromises: Set<Promise<unknown>> = new Set();
+  private static autosaveResetTimer: ReturnType<typeof setTimeout> | null = null;
+  private static generationAbortController: AbortController | null = null;
+  private static generationSeq: number = 0;
+  private static activeTelemetryCleanup: (() => void) | null = null;
+  private static activeTelemetryReject: ((err: Error) => void) | null = null;
+
+  private static nextProjectSeq(projectId: string): number {
+    const next = (this.projectSaveSeq.get(projectId) ?? 0) + 1;
+    this.projectSaveSeq.set(projectId, next);
+    return next;
+  }
+
+  private static abortProjectController(projectId: string): void {
+    const controller = this.autosaveProjectControllers.get(projectId);
+    if (controller) {
+      try { controller.abort(); } catch {}
+      this.autosaveProjectControllers.delete(projectId);
     }
   }
 
-  /**
-   * Real AI generation pipeline with pre-flight check, intake, render orchestration, and SSE telemetry
-   */
-  static async startGenerationPipeline(
+  private static raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+    if (signal.aborted) {
+      return Promise.reject(new Error("Generation cancelled"));
+    }
+    return new Promise<T>((resolve, reject) => {
+      const onAbort = () => reject(new Error("Generation cancelled"));
+      signal.addEventListener("abort", onAbort, { once: true });
+      promise.then(
+        (value) => {
+          signal.removeEventListener("abort", onAbort);
+          resolve(value);
+        },
+        (err) => {
+          signal.removeEventListener("abort", onAbort);
+          reject(err);
+        }
+      );
+    });
+  }
+
+  public static cancelActiveGeneration(): void {
+    this.generationSeq++;
+    if (this.generationAbortController) {
+      try { this.generationAbortController.abort(); } catch {}
+      this.generationAbortController = null;
+    }
+    if (this.activeTelemetryCleanup) {
+      try { this.activeTelemetryCleanup(); } catch {}
+      this.activeTelemetryCleanup = null;
+    }
+    if (this.activeTelemetryReject) {
+      const rejectFn = this.activeTelemetryReject;
+      this.activeTelemetryReject = null;
+      try { rejectFn(new Error("Generation cancelled")); } catch {}
+    }
+  }
+
+  public static dispose(): void {
+    this.cancelAutosave();
+    this.cancelActiveGeneration();
+    this.projectSaveSeq.clear();
+    this.inFlightSavePromises.clear();
+    this.autosaveListeners.clear();
+    this.autosaveProjectListeners.clear();
+  }
+
+  public static mapDBToStudio = mapDBToStudio;
+  public static mapStudioToDBPayload = mapStudioToDBPayload;
+  public static getProjects = getProjects;
+  public static getLocalProjects = getLocalProjects;
+  public static getProjectById = getProjectById;
+  public static saveLocalProject = saveLocalProject;
+  public static removeLocalProject = removeLocalProject;
+  public static subscribeToTelemetry = subscribeToTelemetry;
+
+  public static checkSystemHealth = checkSystemHealth;
+  public static getUserCredits = getUserCredits;
+  public static topUpCredits = topUpCredits;
+  public static createCheckoutSession = createCheckoutSession;
+  public static openCustomerPortal = openCustomerPortal;
+
+  public static onAutosaveStatus(listener: (status: AutosaveStatus) => void): () => void {
+    this.autosaveListeners.add(listener);
+    listener(this.autosaveStatus);
+    return () => this.autosaveListeners.delete(listener);
+  }
+
+  public static onAutosaveProject(listener: (project: StudioProject) => void): () => void {
+    this.autosaveProjectListeners.add(listener);
+    return () => this.autosaveProjectListeners.delete(listener);
+  }
+
+  public static getAutosaveStatus(): AutosaveStatus {
+    return this.autosaveStatus;
+  }
+
+  private static setAutosaveStatus(status: AutosaveStatus): void {
+    this.autosaveStatus = status;
+    this.autosaveListeners.forEach((fn) => { try { fn(status); } catch {} });
+  }
+
+  private static scheduleAutosaveIdleReset(expectedSeq: number): void {
+    if (this.autosaveResetTimer) clearTimeout(this.autosaveResetTimer);
+    this.autosaveResetTimer = setTimeout(() => {
+      this.autosaveResetTimer = null;
+      if (this.autosaveStatus === "saved" && expectedSeq === this.saveSequenceId) {
+        this.setAutosaveStatus("idle");
+      }
+    }, 2000);
+  }
+
+  public static autoSave(project: StudioProject, options?: { debounceMs?: number }): void {
+    if (this.autosaveResetTimer) {
+      clearTimeout(this.autosaveResetTimer);
+      this.autosaveResetTimer = null;
+    }
+    if (this.pendingProject && this.pendingProject.id !== project.id) {
+      const prev = this.pendingProject;
+      if (this.autosaveTimer) { clearTimeout(this.autosaveTimer); this.autosaveTimer = null; }
+      this.abortProjectController(prev.id);
+      const prevController = new AbortController();
+      this.autosaveProjectControllers.set(prev.id, prevController);
+      const prevSeq = this.nextProjectSeq(prev.id);
+      const switchSave = this.syncProjectRemote(prev, prevController.signal, prevSeq)
+        .then((res) => {
+          if (res.success && res.data && !prevController.signal.aborted && prevSeq === this.projectSaveSeq.get(prev.id)) {
+            this.autosaveProjectListeners.forEach((fn) => { try { fn(res.data!); } catch {} });
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (this.autosaveProjectControllers.get(prev.id) === prevController) {
+            this.autosaveProjectControllers.delete(prev.id);
+          }
+          this.inFlightSavePromises.delete(switchSave);
+        });
+      this.inFlightSavePromises.add(switchSave);
+    }
+
+    saveLocalProject(project);
+    this.pendingProject = project;
+    this.saveSequenceId++;
+    const currentSeq = this.saveSequenceId;
+    const currentProjSeq = this.nextProjectSeq(project.id);
+
+    if (this.autosaveTimer) { clearTimeout(this.autosaveTimer); this.autosaveTimer = null; }
+    this.abortProjectController(project.id);
+
+    this.setAutosaveStatus("saving");
+    const debounceMs = options?.debounceMs ?? this.DEFAULT_AUTOSAVE_DEBOUNCE_MS;
+
+    this.autosaveTimer = setTimeout(async () => {
+      if (!this.pendingProject || currentSeq !== this.saveSequenceId) return;
+      const target = this.pendingProject;
+      this.pendingProject = null;
+      this.autosaveTimer = null;
+
+      const controller = new AbortController();
+      this.autosaveProjectControllers.set(target.id, controller);
+
+      const savePromise = this.syncProjectRemote(target, controller.signal, currentProjSeq);
+      this.inFlightSavePromises.add(savePromise);
+      try {
+        const result = await savePromise;
+        if (currentSeq === this.saveSequenceId && currentProjSeq === this.projectSaveSeq.get(target.id)) {
+          this.setAutosaveStatus(result.success ? "saved" : "error");
+          const savedProject = result.data;
+          if (result.success && savedProject) {
+            this.autosaveProjectListeners.forEach((fn) => { try { fn(savedProject); } catch {} });
+            this.scheduleAutosaveIdleReset(currentSeq);
+          }
+        }
+      } catch (err: unknown) {
+        if (!isAbortError(err) && currentSeq === this.saveSequenceId) {
+          this.setAutosaveStatus("error");
+        }
+      } finally {
+        if (this.autosaveProjectControllers.get(target.id) === controller) {
+          this.autosaveProjectControllers.delete(target.id);
+        }
+        this.inFlightSavePromises.delete(savePromise);
+      }
+    }, debounceMs);
+  }
+
+  public static async flushAutosave(): Promise<void> {
+    if (this.autosaveTimer) { clearTimeout(this.autosaveTimer); this.autosaveTimer = null; }
+    while (this.pendingProject || this.inFlightSavePromises.size > 0) {
+      if (this.pendingProject) {
+        if (this.autosaveResetTimer) { clearTimeout(this.autosaveResetTimer); this.autosaveResetTimer = null; }
+        const target = this.pendingProject;
+        this.pendingProject = null;
+        this.saveSequenceId++;
+        const currentSeq = this.saveSequenceId;
+        const currentProjSeq = this.nextProjectSeq(target.id);
+        this.abortProjectController(target.id);
+
+        this.setAutosaveStatus("saving");
+        const controller = new AbortController();
+        this.autosaveProjectControllers.set(target.id, controller);
+
+        const savePromise = this.syncProjectRemote(target, controller.signal, currentProjSeq);
+        this.inFlightSavePromises.add(savePromise);
+        try {
+          const result = await savePromise;
+          if (currentSeq === this.saveSequenceId && currentProjSeq === this.projectSaveSeq.get(target.id)) {
+            this.setAutosaveStatus(result.success ? "saved" : "error");
+            const savedProject = result.data;
+            if (result.success && savedProject) {
+              this.autosaveProjectListeners.forEach((fn) => { try { fn(savedProject); } catch {} });
+              this.scheduleAutosaveIdleReset(currentSeq);
+            }
+          }
+        } catch (err: unknown) {
+          if (!isAbortError(err) && currentSeq === this.saveSequenceId) {
+            this.setAutosaveStatus("error");
+          }
+        } finally {
+          if (this.autosaveProjectControllers.get(target.id) === controller) {
+            this.autosaveProjectControllers.delete(target.id);
+          }
+          this.inFlightSavePromises.delete(savePromise);
+        }
+      } else if (this.inFlightSavePromises.size > 0) {
+        await Promise.allSettled(Array.from(this.inFlightSavePromises));
+      }
+    }
+  }
+
+  public static cancelAutosave(): void {
+    this.saveSequenceId++;
+    for (const key of this.projectSaveSeq.keys()) {
+      this.nextProjectSeq(key);
+    }
+    if (this.autosaveTimer) { clearTimeout(this.autosaveTimer); this.autosaveTimer = null; }
+    if (this.autosaveResetTimer) { clearTimeout(this.autosaveResetTimer); this.autosaveResetTimer = null; }
+    for (const controller of this.autosaveProjectControllers.values()) {
+      try { controller.abort(); } catch {}
+    }
+    this.autosaveProjectControllers.clear();
+    this.pendingProject = null;
+    this.setAutosaveStatus("idle");
+  }
+
+  public static async syncProjectRemote(project: StudioProject, signal?: AbortSignal, expectedProjSeq?: number) {
+    if (!project.id || project.id.startsWith("sample-")) return { success: true, data: project };
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(project.id)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        cache: "no-store",
+        body: JSON.stringify(mapStudioToDBPayload(project)),
+        signal,
+      });
+      if (!res.ok) {
+        const rawErr: unknown = await res.json().catch(() => ({}));
+        const errMsg = isRecord(rawErr) ? extractStringField(rawErr, "message") : undefined;
+        return { success: false, error: errMsg || `Status ${res.status}` };
+      }
+      const rawJson: unknown = await res.json();
+      const rawData = isRecord(rawJson) ? rawJson.data : undefined;
+      const mapped = isRecord(rawData) ? mapDBToStudio(rawData as unknown as RawDBProject) : project;
+      if (expectedProjSeq === undefined || expectedProjSeq === this.projectSaveSeq.get(project.id)) {
+        saveLocalProject(mapped);
+      }
+      return { success: true, data: mapped };
+    } catch (err: unknown) {
+      const aborted = isAbortError(err) || Boolean(signal?.aborted);
+      if (aborted) return { success: false, error: "Aborted by newer save" };
+      return { success: false, error: err instanceof Error ? err.message : "Sync network error" };
+    }
+  }
+
+  public static saveProject(project: StudioProject): void {
+    this.autoSave(project);
+  }
+
+  public static fetchProjects = fetchProjects;
+  public static fetchProjectById = fetchProjectById;
+  public static deleteProject = deleteProject;
+
+  public static async startGenerationPipeline(
     payload: CreateProjectPayload,
     onTelemetry: (event: GenerationTelemetryEvent) => void
   ): Promise<StudioProject> {
-    // 1. Pre-Flight Health Check
-    const health = await this.checkSystemHealth();
-    if (!health.healthy) {
-      const issues = health.errors.length > 0 ? health.errors.join(" | ") : "One or more required services are unhealthy.";
-      throw new Error(`Pre-flight health check failed: ${issues}`);
+    this.cancelActiveGeneration();
+    const runId = ++this.generationSeq;
+    const genController = new AbortController();
+    this.generationAbortController = genController;
+
+    let projectId = "";
+    let jobId = "";
+
+    try {
+      const health = await this.raceWithAbort(this.checkSystemHealth(), genController.signal);
+      if (genController.signal.aborted || runId !== this.generationSeq) throw new Error("Generation cancelled");
+      if (!health.healthy) throw new Error(`Pre-flight checks failed: ${health.errors.join(" | ") || "Services offline"}`);
+      const sceneCount = payload.sceneCount || 4;
+      onTelemetry({ jobId: "init", projectId: "init", step: "scrape_brand", stepTitle: "Pre-Flight & Brand Intake", progress: 5, message: "Initiating Gemini intake...", timestamp: Date.now(), totalScenes: sceneCount });
+
+      const intakeRes = await fetch("/api/intake", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        cache: "no-store",
+        signal: genController.signal,
+        body: JSON.stringify({ url: payload.brandUrl, prompt: payload.promptDescription, artStyle: payload.artStyle, cameraMotion: payload.cameraMotion, aspectRatio: payload.aspectRatio || "16:9", numScenes: sceneCount }),
+      });
+      if (!intakeRes.ok) throw new Error(`Intake failed (${intakeRes.status}): ${await intakeRes.text()}`);
+      const rawIntake: unknown = await intakeRes.json();
+      const intakeData = isRecord(rawIntake) ? rawIntake : {};
+      const intakeNested = isRecord(intakeData.data) ? intakeData.data : undefined;
+      const createdProject = isRecord(intakeNested?.project)
+        ? intakeNested.project
+        : (isRecord(intakeData.project) ? intakeData.project : undefined);
+      const createdId = createdProject ? extractStringField(createdProject, "id") : undefined;
+      if (!createdId) throw new Error(extractStringField(intakeData, "error") || "Failed to create project.");
+      projectId = createdId;
+
+      const parsedScenes = createdProject && Array.isArray(createdProject.scenes) ? createdProject.scenes.length : sceneCount;
+      onTelemetry({ jobId: "intake", projectId, step: "prompt_synthesis", stepTitle: "Google Gemini 3.8 Flash Narrative Script", progress: 15, message: `Synthesized ${parsedScenes} scenes. Starting Render Orchestrator...`, timestamp: Date.now(), totalScenes: sceneCount });
+
+      const renderRes = await fetch(`/api/render/${encodeURIComponent(projectId)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        cache: "no-store",
+        signal: genController.signal,
+        body: JSON.stringify({ mode: "production", aspectRatio: payload.aspectRatio || "16:9" }),
+      });
+      if (!renderRes.ok) throw new Error(`Render start failed (${renderRes.status}): ${await renderRes.text()}`);
+      const rawRender: unknown = await renderRes.json();
+      const renderData = isRecord(rawRender) ? rawRender : {};
+      const renderNested = isRecord(renderData.data) ? renderData.data : undefined;
+      const resolvedJobId = (renderNested ? extractStringField(renderNested, "jobId") : undefined) || extractStringField(renderData, "jobId");
+      if (!resolvedJobId) throw new Error(extractStringField(renderData, "error") || "Failed to start Render Orchestrator.");
+      jobId = resolvedJobId;
+      if (genController.signal.aborted || runId !== this.generationSeq) throw new Error("Generation cancelled");
+    } catch (err: unknown) {
+      if (this.generationAbortController === genController) {
+        this.generationAbortController = null;
+      }
+      if (isAbortError(err) || genController.signal.aborted || runId !== this.generationSeq) {
+        throw new Error("Generation cancelled");
+      }
+      throw err;
     }
 
-    const sceneCount = payload.sceneCount || 4;
-
-    onTelemetry({
-      jobId: "init",
-      projectId: "init",
-      step: "scrape_brand",
-      stepTitle: "Pre-Flight & Brand Intake",
-      progress: 5,
-      message: "Pre-flight checks passed. Initiating Google Gemini 3.6 Flash creative intake...",
-      timestamp: Date.now(),
-      totalScenes: sceneCount,
-    });
-
-    // 2. Call POST /api/intake
-    const intakeRes = await fetch("/api/intake", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        url: payload.brandUrl || undefined,
-        prompt: payload.promptDescription || undefined,
-        artStyle: payload.artStyle,
-        cameraMotion: payload.cameraMotion,
-        aspectRatio: payload.aspectRatio || "16:9",
-        numScenes: sceneCount,
-      }),
-    });
-
-    if (!intakeRes.ok) {
-      const errText = await intakeRes.text();
-      throw new Error(`Intake failed with status ${intakeRes.status}: ${errText}`);
-    }
-
-    const intakeData = await intakeRes.json();
-    const createdProject = intakeData.data?.project || intakeData.project;
-    if (!createdProject || !createdProject.id) {
-      throw new Error(intakeData.error || intakeData.details || "Falha ao criar estrutura do projeto pelo Gemini 3.6 Flash.");
-    }
-    const projectId = createdProject.id;
-
-    onTelemetry({
-      jobId: "intake",
-      projectId,
-      step: "prompt_synthesis",
-      stepTitle: "Google Gemini 3.6 Flash Narrative Script",
-      progress: 15,
-      message: `Sintetizadas ${createdProject.scenes?.length || sceneCount} cenas com contratos de movimento. Iniciando Render Orchestrator...`,
-      timestamp: Date.now(),
-      totalScenes: sceneCount,
-    });
-
-    // 3. Trigger Render Orchestrator POST /api/render/[id]
-    const renderRes = await fetch(`/api/render/${projectId}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        mode: "production",
-        aspectRatio: payload.aspectRatio || "16:9",
-      }),
-    });
-
-    if (!renderRes.ok) {
-      const errText = await renderRes.text();
-      throw new Error(`Render start failed with status ${renderRes.status}: ${errText}`);
-    }
-
-    const renderData = await renderRes.json();
-    const jobId = renderData.data?.jobId || renderData.jobId;
-    if (!jobId) {
-      throw new Error(renderData.error || renderData.details || "Falha ao iniciar o Render Orchestrator.");
-    }
-
-    // 4. Stream real telemetry events via SSE (GET /api/sse/[id])
     return new Promise<StudioProject>((resolve, reject) => {
-      const eventSource = new EventSource(`/api/sse/${jobId}`);
-
-      eventSource.onmessage = (e) => {
-        try {
-          const event = JSON.parse(e.data);
-
-          let stepName: GenerationTelemetryEvent["step"] = "gemini_stills";
-          if (event.stage === "STILLS_GENERATING" || event.stage === "STILLS_READY") {
-            stepName = "gemini_stills";
-          } else if (event.stage === "DIVES_GENERATING") {
-            stepName = "monid_seedance_dives";
-          } else if (event.stage === "BOUNDARIES_EXTRACTING") {
-            stepName = "boundary_extraction";
-          } else if (event.stage === "CONNECTORS_GENERATING") {
-            stepName = "monid_seedance_dives";
-          } else if (event.stage === "TRANSCODING") {
-            stepName = "ffmpeg_gop_transcode";
-          } else if (event.stage === "COMPLETED") {
-            stepName = "ready";
-          }
-
-          onTelemetry({
-            jobId,
-            projectId,
-            step: stepName,
-            stepTitle: event.stageTitle || event.stage,
-            progress: event.progress || 0,
-            message: event.message || "",
-            previewUrl: event.previewUrl,
-            estimatedCostUsd: event.estimatedCostUsd,
-            timestamp: event.timestamp || Date.now(),
-            totalScenes: event.totalScenes || sceneCount,
-          });
-
-          if (event.stage === "COMPLETED") {
-            eventSource.close();
-            // Fetch latest project state
-            fetch(`/api/projects/${projectId}`)
-              .then((res) => res.json())
-              .then((p) => {
-                const dbProj = p.data || p.project || createdProject;
-                const formatted: StudioProject = {
-                  id: dbProj.id,
-                  title: dbProj.title,
-                  description: dbProj.description,
-                  brandUrl: dbProj.brand?.url || payload.brandUrl,
-                  artStyle: dbProj.artStyle,
-                  cameraMotion: dbProj.cameraMotion,
-                  status: (dbProj.status?.toLowerCase() as any) || "ready",
-                  createdAt: String(dbProj.createdAt || new Date().toISOString()),
-                  updatedAt: String(dbProj.updatedAt || new Date().toISOString()),
-                  settings: {
-                    aspectRatio: (dbProj.aspectRatio as any) || payload.aspectRatio || "16:9",
-                    dampingFactor: dbProj.dampingFactor || 0.18,
-                    lingerFactor: dbProj.lingerFactor || 0.3,
-                    scrollSensitivity: dbProj.scrollSensitivity || 1.0,
-                    enableAudio: dbProj.enableAudio || false,
-                    themeColor: dbProj.brand?.accentColor || "#06b6d4",
-                    fontFamily: "Plus Jakarta Sans",
-                    showOverlayText: true,
-                    showScrollIndicator: true,
-                    showProgressDots: true,
-                  },
-                  scenes: (dbProj.scenes || []).map((s: any, idx: number) => ({
-                    id: s.id || `scene-${idx}`,
-                    index: s.order ?? idx,
-                    title: s.title || `Scene ${idx + 1}`,
-                    subtitle: s.subtitle || "",
-                    description: s.description || "",
-                    stillUrl: s.stillPosterUrl || "",
-                    videoDesktopUrl: s.videoDesktopUrl || "",
-                    videoMobileUrl: s.videoMobileUrl || "",
-                    diveScrollPx: s.diveScrollPx || 1200,
-                    lingerFactor: s.lingerFactor || 0.3,
-                    duration: s.duration || 4.0,
-                    ctaText: s.ctaText,
-                    ctaUrl: s.ctaUrl,
-                    tags: s.tags || [],
-                  })),
-                };
-                resolve(formatted);
-              })
-              .catch(() => resolve(createdProject));
-          } else if (event.stage === "FAILED" || event.error) {
-            eventSource.close();
-            reject(new Error(event.error || event.message || "Falha na execução do pipeline."));
-          }
-        } catch (parseErr) {
-          console.error("SSE parse error:", parseErr);
-        }
-      };
-
-      eventSource.onerror = (err) => {
-        eventSource.close();
-        // Check project status in DB as fallback
-        fetch(`/api/projects/${projectId}`)
-          .then((res) => res.json())
-          .then((p) => {
-            const dbProj = p.data || p.project;
-            if (dbProj?.status === "READY") {
-              resolve(dbProj);
-            } else if (dbProj?.status === "FAILED") {
-              reject(new Error("A geração falhou no servidor."));
-            }
-          })
-          .catch(() => reject(new Error("Erro de conexão com o canal SSE.")));
-      };
+      if (runId !== StudioClient.generationSeq || genController.signal.aborted) {
+        reject(new Error("Generation cancelled"));
+        return;
+      }
+      StudioClient.activeTelemetryReject = reject;
+      const cleanup = subscribeToTelemetry(jobId, projectId, {
+        onTelemetry: (ev) => {
+          if (runId !== StudioClient.generationSeq) return;
+          onTelemetry(ev);
+        },
+        onComplete: (p) => {
+          if (runId !== StudioClient.generationSeq) return;
+          StudioClient.activeTelemetryCleanup = null;
+          StudioClient.activeTelemetryReject = null;
+          if (StudioClient.generationAbortController === genController) StudioClient.generationAbortController = null;
+          resolve(p);
+        },
+        onError: (err) => {
+          if (runId !== StudioClient.generationSeq) return;
+          StudioClient.activeTelemetryCleanup = null;
+          StudioClient.activeTelemetryReject = null;
+          if (StudioClient.generationAbortController === genController) StudioClient.generationAbortController = null;
+          reject(err);
+        },
+      });
+      if (runId !== StudioClient.generationSeq || genController.signal.aborted) {
+        try { cleanup(); } catch {}
+        if (StudioClient.activeTelemetryReject === reject) StudioClient.activeTelemetryReject = null;
+        reject(new Error("Generation cancelled"));
+        return;
+      }
+      StudioClient.activeTelemetryCleanup = cleanup;
     });
   }
 
-  static getProjects(): StudioProject[] {
-    return this.getLocalProjects();
-  }
+  public static async startCustomImageGenerationPipeline(
+    payload: {
+      projectId?: string;
+      images: Array<{ url: string; title?: string }>;
+      aspectRatio?: "16:9" | "9:16";
+      cameraMotion?: CameraMotion;
+      onProjectRegistered?: (projectId: string) => void;
+    },
+    onTelemetry: (event: GenerationTelemetryEvent) => void
+  ): Promise<StudioProject> {
+    this.cancelActiveGeneration();
+    const runId = ++this.generationSeq;
+    const genController = new AbortController();
+    this.generationAbortController = genController;
 
-  static getLocalProjects(): StudioProject[] {
-    if (typeof window === "undefined") return [];
+    let projectId = "";
+    let jobId = "";
+
     try {
-      const stored = localStorage.getItem("scrollworld_projects");
-      if (stored) {
-        return JSON.parse(stored);
+      const health = await this.raceWithAbort(this.checkSystemHealth(), genController.signal);
+      if (genController.signal.aborted || runId !== this.generationSeq) throw new Error("Generation cancelled");
+      if (!health.healthy) throw new Error("Required rendering services are offline.");
+      const imageCount = payload.images.length;
+      if (imageCount < 2 || imageCount > 6) throw new Error("Between 2 and 6 images are required.");
+      if (payload.images.some((img) => !img.url || img.url.startsWith("blob:"))) {
+        throw new Error("All images must finish uploading before starting generation.");
       }
-    } catch {
-      // Ignore
-    }
-    return [];
-  }
 
-  static saveProject(project: StudioProject): void {
-    if (typeof window === "undefined") return;
-    try {
-      const existing = this.getLocalProjects();
-      const idx = existing.findIndex((p) => p.id === project.id);
-      let updated: StudioProject[];
-      if (idx >= 0) {
-        updated = [...existing];
-        updated[idx] = project;
-      } else {
-        updated = [project, ...existing];
+      const aspectRatio = payload.aspectRatio || "16:9";
+      const scenesPayload = payload.images.map((img, idx) => ({
+        order: idx,
+        title: img.title || `Frame ${idx + 1}`,
+        prompt: `Continuous camera motion through Scene ${idx + 1}`,
+        stillPosterUrl: img.url,
+        videoDesktopUrl: "",
+        videoMobileUrl: "",
+        connectorVideoUrl: "",
+        cameraMovement: payload.cameraMotion || "forward-dive",
+        duration: 4.0,
+        diveScrollPx: 1200,
+        lingerFactor: 0.3,
+      }));
+
+      const projectPayload = {
+        title: `OrbitFlow (${imageCount} Connected Frames)`,
+        description: "Custom image sequence upload.",
+        artStyle: "minimalist-apple",
+        cameraMotion: payload.cameraMotion || "forward-dive",
+        aspectRatio,
+        creationMode: "custom-images",
+        scenes: scenesPayload,
+      };
+
+      const existingId =
+        payload.projectId && payload.projectId.startsWith("proj_") ? payload.projectId : "";
+      const projectRes = await fetch(existingId ? `/api/projects/${encodeURIComponent(existingId)}` : "/api/projects", {
+        method: existingId ? "PUT" : "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        cache: "no-store",
+        signal: genController.signal,
+        body: JSON.stringify(projectPayload),
+      });
+      if (!projectRes.ok) throw new Error(`Failed to register project: ${await projectRes.text()}`);
+      const rawProject: unknown = await projectRes.json();
+      const projectData = isRecord(rawProject) ? rawProject : {};
+      const nestedData = isRecord(projectData.data) ? projectData.data : undefined;
+      const nestedProj = isRecord(projectData.project) ? projectData.project : undefined;
+      const resolvedProjId = existingId || (nestedData ? extractStringField(nestedData, "id") : undefined) || (nestedProj ? extractStringField(nestedProj, "id") : undefined) || "";
+      if (!resolvedProjId) throw new Error(extractStringField(projectData, "error") || "Failed to register project ID.");
+      projectId = resolvedProjId;
+      if (genController.signal.aborted || runId !== this.generationSeq) throw new Error("Generation cancelled");
+      payload.onProjectRegistered?.(projectId);
+
+      const renderRes = await fetch(`/api/render/${encodeURIComponent(projectId)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        cache: "no-store",
+        signal: genController.signal,
+        body: JSON.stringify({
+          mode: "production",
+          aspectRatio,
+          creationMode: "custom-images",
+          sceneCount: imageCount,
+          forceRegenerate: true,
+        }),
+      });
+      if (!renderRes.ok) {
+        const rawErr: unknown = await renderRes.json().catch(() => ({}));
+        const errJson = isRecord(rawErr) ? rawErr : {};
+        const details = isRecord(errJson.details) ? errJson.details : undefined;
+        const requiredCredits = details?.requiredCreditsUsd;
+        const expectedCost = ((Math.max(1, imageCount - 1)) * 3.49).toFixed(2);
+        if (errJson.error === "INSUFFICIENT_CREDITS") {
+          const reqLabel = typeof requiredCredits === "number" || typeof requiredCredits === "string" ? requiredCredits : expectedCost;
+          throw new Error(`Insufficient balance: requires $${reqLabel}.`);
+        }
+        throw new Error(extractStringField(errJson, "message") || `Failed to start render (${renderRes.status})`);
       }
-      localStorage.setItem("scrollworld_projects", JSON.stringify(updated));
-    } catch (e) {
-      console.warn("Failed to persist project in local storage", e);
+      const rawRender: unknown = await renderRes.json();
+      const renderData = isRecord(rawRender) ? rawRender : {};
+      const renderNested = isRecord(renderData.data) ? renderData.data : undefined;
+      const resolvedJobId = (renderNested ? extractStringField(renderNested, "jobId") : undefined) || extractStringField(renderData, "jobId");
+      if (!resolvedJobId) throw new Error(extractStringField(renderData, "error") || "Failed to obtain render job ID.");
+      jobId = resolvedJobId;
+      if (genController.signal.aborted || runId !== this.generationSeq) throw new Error("Generation cancelled");
+    } catch (err: unknown) {
+      if (this.generationAbortController === genController) {
+        this.generationAbortController = null;
+      }
+      if (isAbortError(err) || genController.signal.aborted || runId !== this.generationSeq) {
+        throw new Error("Generation cancelled");
+      }
+      throw err;
     }
-  }
 
-  static getProjectById(id: string): StudioProject | undefined {
-    const list = this.getLocalProjects();
-    return list.find((p) => p.id === id);
+    return new Promise<StudioProject>((resolve, reject) => {
+      if (runId !== StudioClient.generationSeq || genController.signal.aborted) {
+        reject(new Error("Generation cancelled"));
+        return;
+      }
+      StudioClient.activeTelemetryReject = reject;
+      const cleanup = subscribeToTelemetry(jobId, projectId, {
+        onTelemetry: (ev) => {
+          if (runId !== StudioClient.generationSeq) return;
+          onTelemetry(ev);
+        },
+        onComplete: (p) => {
+          if (runId !== StudioClient.generationSeq) return;
+          StudioClient.activeTelemetryCleanup = null;
+          StudioClient.activeTelemetryReject = null;
+          if (StudioClient.generationAbortController === genController) StudioClient.generationAbortController = null;
+          resolve(p);
+        },
+        onError: (err) => {
+          if (runId !== StudioClient.generationSeq) return;
+          StudioClient.activeTelemetryCleanup = null;
+          StudioClient.activeTelemetryReject = null;
+          if (StudioClient.generationAbortController === genController) StudioClient.generationAbortController = null;
+          reject(err);
+        },
+      });
+      if (runId !== StudioClient.generationSeq || genController.signal.aborted) {
+        try { cleanup(); } catch {}
+        if (StudioClient.activeTelemetryReject === reject) StudioClient.activeTelemetryReject = null;
+        reject(new Error("Generation cancelled"));
+        return;
+      }
+      StudioClient.activeTelemetryCleanup = cleanup;
+    });
   }
 }

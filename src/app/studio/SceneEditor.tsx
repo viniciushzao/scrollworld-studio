@@ -1,26 +1,11 @@
 "use client";
 
-import React, { useState } from "react";
+import React from "react";
 import { SceneMedia } from "@/lib/engine/types";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
-import { Slider } from "@/components/ui/slider";
-import { Badge } from "@/components/ui/badge";
-import {
-  Plus,
-  Trash2,
-  ChevronUp,
-  ChevronDown,
-  Tag,
-  Link,
-  Clock,
-  Layers,
-  Image as ImageIcon,
-  X,
-} from "lucide-react";
+import { Plus, Trash2, ChevronUp, ChevronDown, Layers } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useTranslation } from "@/lib/i18n/context";
+import { useTranslation, interpolateTranslation } from "@/lib/i18n/context";
+import { SceneOverlayControls } from "./SceneOverlayControls";
 
 interface SceneEditorProps {
   scenes: SceneMedia[];
@@ -35,86 +20,63 @@ export function SceneEditor({
   onSelectScene,
   onUpdateScenes,
 }: SceneEditorProps) {
-  const [newTagInput, setNewTagInput] = useState("");
-  const { t } = useTranslation();
-
+  const { dict } = useTranslation();
   const activeScene = scenes[selectedSceneIndex] || scenes[0];
 
-  const handleUpdateField = <K extends keyof SceneMedia>(
-    field: K,
-    value: SceneMedia[K]
-  ) => {
-    const updated = scenes.map((s, idx) => {
-      if (idx === selectedSceneIndex) {
-        return { ...s, [field]: value };
-      }
-      return s;
-    });
+  const handleUpdateField = <K extends keyof SceneMedia>(field: K, value: SceneMedia[K]) => {
+    const updated = scenes.map((s, idx) => (idx === selectedSceneIndex ? { ...s, [field]: value } : s));
     onUpdateScenes(updated);
   };
 
-  const handleAddTag = () => {
-    if (!newTagInput.trim()) return;
-    const currentTags = activeScene.tags || [];
-    if (!currentTags.includes(newTagInput.trim().toUpperCase())) {
-      handleUpdateField("tags", [...currentTags, newTagInput.trim().toUpperCase()]);
-    }
-    setNewTagInput("");
-  };
-
-  const handleRemoveTag = (tagToRemove: string) => {
-    const currentTags = activeScene.tags || [];
-    handleUpdateField(
-      "tags",
-      currentTags.filter((t) => t !== tagToRemove)
-    );
+  const handleUpdateScene = (updatedScene: SceneMedia) => {
+    const updated = scenes.map((s, idx) => (idx === selectedSceneIndex ? updatedScene : s));
+    onUpdateScenes(updated);
   };
 
   const handleMoveUp = (index: number) => {
     if (index === 0) return;
-    const updated = [...scenes];
+    const updated = scenes.map((s) => ({ ...s }));
     const temp = updated[index - 1];
     updated[index - 1] = updated[index];
     updated[index] = temp;
-    updated.forEach((s, idx) => (s.index = idx));
+    updated.forEach((s, idx) => { s.index = idx; });
     onUpdateScenes(updated);
     onSelectScene(index - 1);
   };
 
   const handleMoveDown = (index: number) => {
     if (index === scenes.length - 1) return;
-    const updated = [...scenes];
+    const updated = scenes.map((s) => ({ ...s }));
     const temp = updated[index + 1];
     updated[index + 1] = updated[index];
     updated[index] = temp;
-    updated.forEach((s, idx) => (s.index = idx));
+    updated.forEach((s, idx) => { s.index = idx; });
     onUpdateScenes(updated);
     onSelectScene(index + 1);
   };
 
   const handleDeleteScene = (index: number) => {
     if (scenes.length <= 1) return;
-    const updated = scenes.filter((_, idx) => idx !== index);
-    updated.forEach((s, idx) => (s.index = idx));
+    const updated = scenes.filter((_, idx) => idx !== index).map((s, idx) => ({ ...s, index: idx }));
     onUpdateScenes(updated);
     onSelectScene(Math.max(0, index - 1));
   };
 
   const handleAddScene = () => {
+    const prevScene = scenes[scenes.length - 1];
     const newScene: SceneMedia = {
       id: `scene-${Date.now()}`,
       index: scenes.length,
-      title: `New Scene ${scenes.length + 1}`,
-      subtitle: "DISCOVERY LAYER",
-      description: "Describe the architectural detail or narrative progression for this scene.",
-      tags: ["FEATURE", "INNOVATION"],
-      duration: 4.0,
+      title: interpolateTranslation(dict.studio.newSceneTitle, { index: scenes.length + 1 }),
+      subtitle: dict.studio.newSceneSubtitle,
+      description: dict.studio.newSceneDesc,
+      tags: ["4K"],
       lingerFactor: 0.5,
       stillPosterUrl:
-        "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?auto=format&fit=crop&w=1920&q=80",
+        prevScene?.stillPosterUrl ||
+        "https://images.unsplash.com/photo-1617814076367-b759c7d7e738?q=80&w=2000&auto=format&fit=crop",
       videoDesktopUrl:
-        "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
-      videoMobileUrl:
+        prevScene?.videoDesktopUrl ||
         "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
     };
     const updated = [...scenes, newScene];
@@ -123,80 +85,115 @@ export function SceneEditor({
   };
 
   return (
-    <div className="flex flex-col h-full bg-zinc-950/70 backdrop-blur-xl border-r border-white/10 overflow-hidden">
-      <div className="p-4 border-b border-white/10 flex items-center justify-between">
+    <div className="flex flex-col h-full bg-white/95 dark:bg-[#0c0c0e]/95 backdrop-blur-2xl border-r border-black/[0.08] dark:border-white/[0.08] overflow-hidden text-foreground transition-colors duration-200">
+      <div className="p-3.5 border-b border-black/[0.08] dark:border-white/[0.08] flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <Layers className="h-4 w-4 text-cyan-400" />
-          <h2 className="text-sm font-semibold text-white">{t("studio.scenesSequence", "Scenes Sequence")}</h2>
-          <Badge variant="cyan">{scenes.length} Scenes</Badge>
+          <Layers className="h-4 w-4 text-[#0071e3] dark:text-[#00f3ff]" />
+          <h2 className="text-xs font-semibold tracking-tight text-[#1d1d1f] dark:text-white">
+            {dict.studio.scenesSequence}
+          </h2>
+          <span className="text-[10px] font-mono text-[#0071e3] dark:text-[#00f3ff] bg-[#0071e3]/10 dark:bg-[#00f3ff]/10 border border-[#0071e3]/25 dark:border-[#00f3ff]/25 px-2 py-0.5 rounded-full font-medium">
+            {scenes.length}
+          </span>
         </div>
-        <Button size="sm" variant="outline" onClick={handleAddScene} className="gap-1.5 h-8">
+        <button
+          type="button"
+          onClick={handleAddScene}
+          className="apple-button-secondary px-3 py-1 text-xs flex items-center gap-1.5 cursor-pointer"
+        >
           <Plus className="h-3.5 w-3.5" />
-          <span>{t("studio.addScene", "Add Scene")}</span>
-        </Button>
+          <span>{dict.studio.addScene}</span>
+        </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-4 space-y-4">
+      <div className="flex-1 overflow-y-auto p-3.5 space-y-4">
         <div className="space-y-2">
-          <label className="text-xs font-medium text-zinc-400">Sequence Order</label>
+          <label className="text-[11px] font-medium text-[#6e6e73] dark:text-[#86868b] uppercase tracking-wider">
+            {dict.studio.sequenceHierarchy}
+          </label>
           <div className="space-y-2">
             {scenes.map((scene, idx) => {
               const isSelected = idx === selectedSceneIndex;
               return (
                 <div
                   key={scene.id || idx}
+                  role="button"
+                  tabIndex={0}
                   onClick={() => onSelectScene(idx)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      onSelectScene(idx);
+                    }
+                  }}
                   className={cn(
-                    "flex items-center gap-3 p-2.5 rounded-xl border transition-all cursor-pointer group",
+                    "flex items-center gap-3 p-2.5 rounded-2xl border transition-all cursor-pointer group focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0071e3] dark:focus-visible:ring-[#00f3ff]",
                     isSelected
-                      ? "border-cyan-500 bg-cyan-950/30 shadow-md shadow-cyan-500/10"
-                      : "border-white/5 bg-zinc-900/50 hover:border-white/15 hover:bg-zinc-900"
+                      ? "border-[#0071e3] dark:border-[#00f3ff] bg-[#0071e3]/10 dark:bg-[#00f3ff]/10 shadow-md shadow-[#0071e3]/15 dark:shadow-[#00f3ff]/15 ring-1 ring-[#0071e3] dark:ring-[#00f3ff]"
+                      : "border-black/[0.08] dark:border-white/[0.06] bg-black/[0.02] dark:bg-white/[0.03] hover:border-black/[0.14] dark:hover:border-white/15 hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
                   )}
                 >
-                  <div className="relative h-12 w-16 rounded-lg overflow-hidden bg-zinc-800 shrink-0 border border-white/10">
-                    <img
-                      src={scene.stillPosterUrl}
-                      alt={scene.title}
-                      className="h-full w-full object-cover"
-                    />
-                    <div className="absolute top-1 left-1 rounded bg-black/70 px-1 py-0.2 text-[9px] font-mono text-zinc-200">
+                  <div className="relative h-11 w-[60px] rounded-xl overflow-hidden bg-black/10 dark:bg-black shrink-0 border border-black/[0.08] dark:border-white/10 flex items-center justify-center">
+                    {scene.stillPosterUrl ? (
+                      <img
+                        src={scene.stillPosterUrl}
+                        alt={scene.title}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <Layers className="h-4 w-4 text-[#6e6e73] dark:text-[#86868b]" />
+                    )}
+                    <div className="absolute top-1 left-1 rounded-full bg-black/80 px-1.5 py-0.2 text-[9px] font-mono text-white">
                       {idx + 1}
                     </div>
                   </div>
 
                   <div className="flex-1 min-w-0">
-                    <p className="text-xs font-semibold text-white truncate">{scene.title}</p>
-                    <p className="text-[10px] text-zinc-400 truncate">{scene.subtitle || "No subtitle"}</p>
+                    <p className="text-xs font-semibold text-[#1d1d1f] dark:text-white tracking-tight truncate">
+                      {scene.title}
+                    </p>
+                    <p className="text-[10px] text-[#6e6e73] dark:text-[#86868b] truncate">
+                      {scene.subtitle || dict.studio.noSubtitle}
+                    </p>
                   </div>
 
-                  <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                  <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
                     <button
+                      type="button"
+                      title={dict.studio.moveUp}
+                      aria-label={dict.studio.moveUp}
                       onClick={(e) => {
                         e.stopPropagation();
                         handleMoveUp(idx);
                       }}
                       disabled={idx === 0}
-                      className="p-1 rounded hover:bg-white/10 text-zinc-400 hover:text-white disabled:opacity-30"
+                      className="p-1 rounded-md hover:bg-black/10 dark:hover:bg-white/10 text-[#6e6e73] dark:text-[#86868b] hover:text-[#1d1d1f] dark:hover:text-white disabled:opacity-30 cursor-pointer"
                     >
                       <ChevronUp className="h-3.5 w-3.5" />
                     </button>
                     <button
+                      type="button"
+                      title={dict.studio.moveDown}
+                      aria-label={dict.studio.moveDown}
                       onClick={(e) => {
                         e.stopPropagation();
                         handleMoveDown(idx);
                       }}
                       disabled={idx === scenes.length - 1}
-                      className="p-1 rounded hover:bg-white/10 text-zinc-400 hover:text-white disabled:opacity-30"
+                      className="p-1 rounded-md hover:bg-black/10 dark:hover:bg-white/10 text-[#6e6e73] dark:text-[#86868b] hover:text-[#1d1d1f] dark:hover:text-white disabled:opacity-30 cursor-pointer"
                     >
                       <ChevronDown className="h-3.5 w-3.5" />
                     </button>
                     <button
+                      type="button"
+                      title={dict.studio.deleteScene}
+                      aria-label={dict.studio.deleteScene}
                       onClick={(e) => {
                         e.stopPropagation();
                         handleDeleteScene(idx);
                       }}
                       disabled={scenes.length <= 1}
-                      className="p-1 rounded hover:bg-red-500/20 text-zinc-400 hover:text-red-400 disabled:opacity-30"
+                      className="p-1 rounded-md hover:bg-red-500/20 text-[#6e6e73] dark:text-[#86868b] hover:text-red-600 dark:hover:text-[#ff453a] disabled:opacity-30 cursor-pointer"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -208,151 +205,13 @@ export function SceneEditor({
         </div>
 
         {activeScene && (
-          <div className="space-y-4 pt-3 border-t border-white/10 animate-in fade-in duration-200">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-cyan-400 font-mono">
-                {t("studio.editingScene", "EDITING SCENE")} {selectedSceneIndex + 1} OF {scenes.length}
-              </span>
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-zinc-300">{t("studio.kickerTag", "Subtitle / Kicker Tag")}</label>
-              <Input
-                value={activeScene.subtitle || ""}
-                onChange={(e) => handleUpdateField("subtitle", e.target.value)}
-                placeholder="e.g. AERODYNAMIC CHASSIS"
-                className="h-9 text-xs uppercase"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-zinc-300">{t("studio.headlineTitle", "Headline Title")}</label>
-              <Input
-                value={activeScene.title}
-                onChange={(e) => handleUpdateField("title", e.target.value)}
-                placeholder="Enter scene title"
-                className="h-9 text-xs"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-zinc-300">{t("studio.bodyDesc", "Body Description")}</label>
-              <Textarea
-                value={activeScene.description || ""}
-                onChange={(e) => handleUpdateField("description", e.target.value)}
-                placeholder="Detailed copy displayed when reader scrolls to this scene"
-                className="min-h-[70px] text-xs"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-zinc-300 flex items-center gap-1.5">
-                <Tag className="h-3.5 w-3.5 text-cyan-400" />
-                <span>Feature Tag Pills</span>
-              </label>
-
-              <div className="flex flex-wrap gap-1.5 mb-2">
-                {(activeScene.tags || []).map((tag) => (
-                  <span
-                    key={tag}
-                    className="inline-flex items-center gap-1 rounded-full bg-cyan-950/40 border border-cyan-500/30 px-2.5 py-0.5 text-[10px] font-mono text-cyan-300"
-                  >
-                    {tag}
-                    <button
-                      onClick={() => handleRemoveTag(tag)}
-                      className="hover:text-white rounded-full"
-                    >
-                      <X className="h-2.5 w-2.5" />
-                    </button>
-                  </span>
-                ))}
-              </div>
-
-              <div className="flex gap-2">
-                <Input
-                  value={newTagInput}
-                  onChange={(e) => setNewTagInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      handleAddTag();
-                    }
-                  }}
-                  placeholder="Add tag (e.g. 4K OLED, TITANIUM)"
-                  className="h-8 text-xs flex-1"
-                />
-                <Button size="sm" variant="outline" onClick={handleAddTag} className="h-8 px-3 text-xs">
-                  Add
-                </Button>
-              </div>
-            </div>
-
-            <div className="space-y-2 pt-2">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-medium text-zinc-300 flex items-center gap-1.5">
-                  <Clock className="h-3.5 w-3.5 text-cyan-400" />
-                  <span>Linger / Dwell Pacing</span>
-                </span>
-                <span className="font-mono text-cyan-400 font-bold">
-                  {Math.round((activeScene.lingerFactor ?? 0.5) * 100)}%
-                </span>
-              </div>
-              <Slider
-                value={[activeScene.lingerFactor ?? 0.5]}
-                min={0}
-                max={0.9}
-                step={0.05}
-                onValueChange={([val]) => handleUpdateField("lingerFactor", val)}
-              />
-              <p className="text-[10px] text-zinc-400">
-                Controls the central deceleration plateau curve (`lingerEase`) allowing users to read the headline comfortably without breaking continuous scroll.
-              </p>
-            </div>
-
-            <div className="space-y-2 pt-2 border-t border-white/5">
-              <label className="text-xs font-medium text-zinc-300 flex items-center gap-1.5">
-                <Link className="h-3.5 w-3.5 text-cyan-400" />
-                <span>Call to Action Button (Optional)</span>
-              </label>
-              <div className="grid grid-cols-2 gap-2">
-                <Input
-                  value={activeScene.cta?.text || ""}
-                  onChange={(e) =>
-                    handleUpdateField("cta", {
-                      text: e.target.value,
-                      url: activeScene.cta?.url || "https://scrollworld.studio",
-                    })
-                  }
-                  placeholder="Button label (e.g. Order Now)"
-                  className="h-8 text-xs"
-                />
-                <Input
-                  value={activeScene.cta?.url || ""}
-                  onChange={(e) =>
-                    handleUpdateField("cta", {
-                      text: activeScene.cta?.text || "Learn More",
-                      url: e.target.value,
-                    })
-                  }
-                  placeholder="https://..."
-                  className="h-8 text-xs"
-                />
-              </div>
-            </div>
-
-            <div className="space-y-1.5 pt-2 border-t border-white/5">
-              <label className="text-xs font-medium text-zinc-300 flex items-center gap-1.5">
-                <ImageIcon className="h-3.5 w-3.5 text-cyan-400" />
-                <span>2K Still Poster URL</span>
-              </label>
-              <Input
-                value={activeScene.stillPosterUrl}
-                onChange={(e) => handleUpdateField("stillPosterUrl", e.target.value)}
-                placeholder="https://..."
-                className="h-8 text-xs font-mono text-[11px]"
-              />
-            </div>
-          </div>
+          <SceneOverlayControls
+            activeScene={activeScene}
+            selectedSceneIndex={selectedSceneIndex}
+            totalScenes={scenes.length}
+            onUpdateField={handleUpdateField}
+            onUpdateScene={handleUpdateScene}
+          />
         )}
       </div>
     </div>

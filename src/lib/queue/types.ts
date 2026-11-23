@@ -13,7 +13,8 @@ export type PipelineStage =
   | "TRANSCODING"
   | "QA_VERIFICATION"
   | "COMPLETED"
-  | "FAILED";
+  | "FAILED"
+  | "CANCELLED";
 
 export type JobType =
   | "FULL_PIPELINE"
@@ -53,9 +54,34 @@ export interface PipelineProgressEvent {
 export interface GenerationJobPayload {
   jobId: string;
   projectId: string;
+  userId?: string;
+  chargedUserId?: string;
+  chargedCostUsd?: number;
+  chargeReferenceId?: string;
+  previousStatus?: "DRAFT" | "GENERATING" | "READY" | "FAILED";
+  sceneCount?: number;
   type?: JobType;
   aspectRatio?: "16:9" | "9:16";
   mode?: "draft" | "production";
+  forceRegenerate?: boolean;
+  creationMode?: "prompt" | "custom-images";
+  cameraMotion?: string;
+}
+
+const USER_CANCEL_MESSAGES = new Set([
+  "Job cancelled by user",
+  "Pipeline cancelled by user",
+  "Video generation task polling was cancelled",
+  "Video generation task submission was cancelled",
+]);
+
+export function isCancellationError(err: unknown, signal?: AbortSignal): boolean {
+  if (signal?.reason === "WORKER_SHUTDOWN") return false;
+  if (signal?.aborted) return true;
+  if (err instanceof Error && USER_CANCEL_MESSAGES.has(err.message)) {
+    return true;
+  }
+  return false;
 }
 
 export interface UnitEconomicsSummary {

@@ -1,0 +1,47 @@
+[
+  {
+    "leadId": "lead_horology_01",
+    "brandName": "Vanguard Horology & Chronos",
+    "category": "Relógios de Luxo / Joalheria",
+    "contactEmail": "founder@vanguardhorology.com",
+    "detectedStack": "Shopify Plus + Dawn Theme + model-viewer.js",
+    "evidenceUrl": "https://community.shopify.com/c/technical-q-a/slow-3d-model-on-mobile/m-p/2410921",
+    "publicPainSnippet": "Adicionamos modelos 3D (.glb de 45MB) para demonstrar a caixa de titânio do nosso relógio. No mobile o LCP subiu para 8.4s e nossa taxa de conversão caiu 35%. Clientes relatam que a página congela ao rolar.",
+    "qualificationScore": 88,
+    "status": "PENDING",
+    "subject": "Solução para carregamento lento de 3D na sua vitrine virtual",
+    "emailBody": "Olá! Notei sua queixa recente sobre a lentidão do visualizador 3D. No ScrollWorld convertemos 3D em vídeo scrubbable a 60 FPS com apenas 2.1 MB.",
+    "tokensUsed": 3550,
+    "costUsd": 0.004913
+  },
+  {
+    "leadId": "lead_audio_02",
+    "brandName": "Aura Acoustics Hi-Fi",
+    "category": "Eletrônicos & Fones de Alta Fidelidade",
+    "contactEmail": "growth@aura-acoustics.io",
+    "detectedStack": "Headless Next.js + Three.js Canvas",
+    "evidenceUrl": "https://www.reddit.com/r/ecommerce/comments/18x9k2p/threejs_3d_viewer_hurting_mobile_conversions",
+    "publicPainSnippet": "Nosso fone precisa de visão 360 para mostrar os drivers de grafeno. Gastamos $15k em modelos 3D no Three.js, mas o canvas WebGL esquenta o iPhone dos usuários e o Google PageSpeed despencou para nota 29 no mobile.",
+    "qualificationScore": 88,
+    "status": "PENDING",
+    "subject": "Solução para carregamento lento de 3D na sua vitrine virtual",
+    "emailBody": "Olá! Notei sua queixa recente sobre a lentidão do visualizador 3D. No ScrollWorld convertemos 3D em vídeo scrubbable a 60 FPS com apenas 2.1 MB.",
+    "tokensUsed": 3550,
+    "costUsd": 0.004913
+  },
+  {
+    "leadId": "lead_auto_03",
+    "brandName": "Apex Motorsport Aero",
+    "category": "Peças Automotivas de Performance & Fibra de Carbono",
+    "contactEmail": "diretoria@apexmotoraero.com",
+    "detectedStack": "Webflow + Spline 3D Embed",
+    "evidenceUrl": "https://discourse.webflow.com/t/heavy-spline-embed-causing-scroll-lag-on-safari/219084",
+    "publicPainSnippet": "Colocamos uma asa traseira em 3D interativo na landing page. Em desktops rápidos roda bem, mas no Safari mobile o scroll trava completamente. Clientes desistem antes de ver o preço.",
+    "qualificationScore": 88,
+    "status": "PENDING",
+    "subject": "Solução para carregamento lento de 3D na sua vitrine virtual",
+    "emailBody": "Olá! Notei sua queixa recente sobre a lentidão do visualizador 3D. No ScrollWorld convertemos 3D em vídeo scrubbable a 60 FPS com apenas 2.1 MB.",
+    "tokensUsed": 3550,
+    "costUsd": 0.004913
+  }
+]

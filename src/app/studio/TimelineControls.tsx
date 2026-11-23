@@ -1,107 +1,112 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { SceneMedia } from "@/lib/engine/types";
 import { ProjectSettings } from "@/lib/types/studio";
 import { Slider } from "@/components/ui/slider";
-import { Button } from "@/components/ui/button";
-import { Switch } from "@/components/ui/switch";
-import {
-  Play,
-  Pause,
-  RotateCcw,
-  Zap,
-  Clock,
-  FastForward,
-} from "lucide-react";
+import { Play, Pause, RotateCcw } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useTranslation } from "@/lib/i18n/context";
+import { useTranslation, interpolateTranslation } from "@/lib/i18n/context";
 
 interface TimelineControlsProps {
   scenes: SceneMedia[];
   activeProgress: number;
   activeSceneIndex: number;
-  settings: ProjectSettings;
+  settings?: ProjectSettings;
   onProgressChange: (progress: number) => void;
-  onSettingsChange: (settings: ProjectSettings) => void;
+  onSettingsChange?: (settings: ProjectSettings) => void;
 }
 
 export function TimelineControls({
   scenes,
   activeProgress,
   activeSceneIndex,
-  settings,
   onProgressChange,
-  onSettingsChange,
 }: TimelineControlsProps) {
   const [isPlaying, setIsPlaying] = useState(false);
-  const { t } = useTranslation();
+  const { dict } = useTranslation();
+  const activeProgressRef = useRef(activeProgress);
+  const onProgressChangeRef = useRef(onProgressChange);
+  onProgressChangeRef.current = onProgressChange;
+
+  useEffect(() => {
+    if (!isPlaying) {
+      activeProgressRef.current = activeProgress;
+    }
+  }, [activeProgress, isPlaying]);
 
   useEffect(() => {
     if (!isPlaying) return;
+    let rafId: number | null = null;
+    let lastTime = performance.now();
+    const totalDurationSec = Math.max(4, scenes.length * 2.5);
 
-    const interval = setInterval(() => {
-      const next = activeProgress + 0.004;
+    const step = (now: number) => {
+      const dt = Math.min(0.064, Math.max(0.001, (now - lastTime) / 1000));
+      lastTime = now;
+      const next = activeProgressRef.current + dt / totalDurationSec;
       if (next >= 1) {
-        setIsPlaying(false);
-        onProgressChange(1);
+        activeProgressRef.current = 0;
+        onProgressChangeRef.current(0);
       } else {
-        onProgressChange(next);
+        activeProgressRef.current = next;
+        onProgressChangeRef.current(next);
       }
-    }, 30);
+      rafId = requestAnimationFrame(step);
+    };
 
-    return () => clearInterval(interval);
-  }, [isPlaying, activeProgress, onProgressChange]);
+    rafId = requestAnimationFrame(step);
+    return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+    };
+  }, [isPlaying, scenes.length]);
 
-  const handleUpdateSetting = <K extends keyof ProjectSettings>(
-    key: K,
-    val: ProjectSettings[K]
-  ) => {
-    onSettingsChange({
-      ...settings,
-      [key]: val,
-    });
-  };
+  const playTitle = isPlaying
+    ? dict.studio.pauseAutoScrub
+    : dict.studio.simulateScrollPlay;
 
   return (
-    <div className="border-t border-white/10 bg-zinc-950/90 backdrop-blur-2xl p-4 md:px-6 space-y-4">
+    <div className="border-t border-black/[0.08] dark:border-white/[0.08] bg-white/95 dark:bg-[#0c0c0e]/95 backdrop-blur-2xl p-3.5 md:px-6 space-y-3.5 text-foreground transition-colors duration-200">
       <div className="flex flex-col md:flex-row items-center gap-4">
         <div className="flex items-center gap-2">
-          <Button
-            size="sm"
-            variant="outline"
+          <button
+            type="button"
+            aria-pressed={isPlaying}
             onClick={() => setIsPlaying(!isPlaying)}
-            className="h-9 w-9 p-0 rounded-xl bg-cyan-500/10 border-cyan-500/30 text-cyan-400 hover:bg-cyan-500/20"
-            title={isPlaying ? "Pause auto scrub" : "Simulate scroll play"}
+            className="h-9 w-9 flex items-center justify-center rounded-full bg-[#0071e3] text-white hover:bg-[#0077ed] dark:bg-[#00f3ff] dark:text-black dark:hover:bg-[#64d2ff] shadow-md shadow-[#0071e3]/20 dark:shadow-[#00f3ff]/20 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0071e3] dark:focus-visible:ring-[#00f3ff]"
+            title={playTitle}
+            aria-label={playTitle}
           >
-            {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
-          </Button>
+            {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4 ml-0.5" />}
+          </button>
 
-          <Button
-            size="sm"
-            variant="ghost"
+          <button
+            type="button"
             onClick={() => {
               setIsPlaying(false);
               onProgressChange(0);
             }}
-            className="h-9 w-9 p-0 rounded-xl text-zinc-400 hover:text-white"
-            title="Reset to beginning"
+            className="h-9 w-9 flex items-center justify-center rounded-full bg-black/[0.04] dark:bg-white/[0.06] text-[#6e6e73] dark:text-[#86868b] hover:text-[#1d1d1f] dark:hover:text-white hover:bg-black/[0.08] dark:hover:bg-white/10 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0071e3] dark:focus-visible:ring-[#00f3ff]"
+            title={dict.studio.resetToBeginning}
+            aria-label={dict.studio.resetToBeginning}
           >
-            <RotateCcw className="h-4 w-4" />
-          </Button>
+            <RotateCcw className="h-3.5 w-3.5" />
+          </button>
 
-          <div className="font-mono text-xs text-cyan-400 font-semibold px-2 py-1 rounded bg-zinc-900 border border-white/5">
+          <div className="font-mono text-xs text-[#0071e3] dark:text-[#00f3ff] font-medium px-2.5 py-1 rounded-full bg-[#0071e3]/10 dark:bg-[#00f3ff]/10 border border-[#0071e3]/25 dark:border-[#00f3ff]/25">
             {(activeProgress * 100).toFixed(1)}%
           </div>
         </div>
 
-        <div className="flex-1 w-full relative">
+        <div className="flex-1 w-full relative pb-4">
           <div className="relative flex items-center">
             <Slider
               value={[activeProgress]}
               min={0}
               max={1}
-              step={0.001}
+              step={0.01}
+              aria-label={dict.studio.interactiveScrollLabel}
+              aria-valuetext={`${(activeProgress * 100).toFixed(1)}%`}
               onValueChange={([val]) => {
                 setIsPlaying(false);
                 onProgressChange(val);
@@ -110,118 +115,39 @@ export function TimelineControls({
             />
           </div>
 
-          <div className="absolute top-7 left-0 right-0 flex justify-between pointer-events-none px-1">
+          <div className="absolute top-6 left-0 right-0 flex justify-between pointer-events-none">
             {scenes.map((scene, idx) => {
               const positionPercent = (idx / Math.max(1, scenes.length - 1)) * 100;
               const isActive = idx === activeSceneIndex;
+              const edgeAlignClass =
+                idx === 0
+                  ? "items-start translate-x-0"
+                  : idx === scenes.length - 1
+                  ? "items-end -translate-x-full"
+                  : "items-center -translate-x-1/2";
               return (
                 <div
                   key={scene.id || idx}
-                  className="flex flex-col items-center -translate-x-1/2"
+                  className={cn("flex flex-col", edgeAlignClass)}
                   style={{ left: `${positionPercent}%`, position: "absolute" }}
                 >
                   <div
                     className={cn(
                       "h-1.5 w-0.5 rounded",
-                      isActive ? "bg-cyan-400" : "bg-zinc-700"
+                      isActive ? "bg-[#0071e3] dark:bg-[#00f3ff]" : "bg-black/20 dark:bg-white/20"
                     )}
                   />
                   <span
                     className={cn(
                       "text-[9px] font-mono mt-0.5 truncate max-w-[70px] text-center",
-                      isActive ? "text-cyan-400 font-bold" : "text-zinc-500"
+                      isActive ? "text-[#0071e3] dark:text-[#00f3ff] font-bold" : "text-[#6e6e73] dark:text-[#86868b]"
                     )}
                   >
-                    Sc {idx + 1}
+                    {interpolateTranslation(dict.studio.sceneShort, { index: idx + 1 })}
                   </span>
                 </div>
               );
             })}
-          </div>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4 pt-3 border-t border-white/5 text-xs">
-        <div className="space-y-1.5 bg-zinc-900/50 p-2.5 rounded-xl border border-white/5">
-          <div className="flex items-center justify-between text-zinc-300">
-            <span className="flex items-center gap-1.5">
-              <Zap className="h-3.5 w-3.5 text-cyan-400" />
-              <span>Lerp Damping</span>
-            </span>
-            <span className="font-mono text-cyan-400 font-bold">
-              {settings.dampingFactor.toFixed(2)}
-            </span>
-          </div>
-          <Slider
-            value={[settings.dampingFactor]}
-            min={0.05}
-            max={0.4}
-            step={0.01}
-            onValueChange={([val]) => handleUpdateSetting("dampingFactor", val)}
-          />
-          <p className="text-[10px] text-zinc-400">
-            0.08 (liquid inertia) to 0.35 (snappy response)
-          </p>
-        </div>
-
-        <div className="space-y-1.5 bg-zinc-900/50 p-2.5 rounded-xl border border-white/5">
-          <div className="flex items-center justify-between text-zinc-300">
-            <span className="flex items-center gap-1.5">
-              <Clock className="h-3.5 w-3.5 text-cyan-400" />
-              <span>Global Linger Dwell</span>
-            </span>
-            <span className="font-mono text-cyan-400 font-bold">
-              {Math.round(settings.lingerFactor * 100)}%
-            </span>
-          </div>
-          <Slider
-            value={[settings.lingerFactor]}
-            min={0}
-            max={0.9}
-            step={0.05}
-            onValueChange={([val]) => handleUpdateSetting("lingerFactor", val)}
-          />
-          <p className="text-[10px] text-zinc-400">
-            Holds central scene reading plateau
-          </p>
-        </div>
-
-        <div className="space-y-1.5 bg-zinc-900/50 p-2.5 rounded-xl border border-white/5">
-          <div className="flex items-center justify-between text-zinc-300">
-            <span className="flex items-center gap-1.5">
-              <FastForward className="h-3.5 w-3.5 text-cyan-400" />
-              <span>Scroll Distance (Dive)</span>
-            </span>
-            <span className="font-mono text-cyan-400 font-bold">
-              {settings.scrollSensitivity.toFixed(1)}x
-            </span>
-          </div>
-          <Slider
-            value={[settings.scrollSensitivity]}
-            min={0.5}
-            max={2.5}
-            step={0.1}
-            onValueChange={([val]) => handleUpdateSetting("scrollSensitivity", val)}
-          />
-          <p className="text-[10px] text-zinc-400">
-            Scroll pixels needed per scene traverse
-          </p>
-        </div>
-
-        <div className="flex flex-col justify-center space-y-2 bg-zinc-900/50 p-2.5 rounded-xl border border-white/5">
-          <div className="flex items-center justify-between">
-            <span className="text-zinc-300">Text Overlays</span>
-            <Switch
-              checked={settings.showOverlayText}
-              onCheckedChange={(c) => handleUpdateSetting("showOverlayText", c)}
-            />
-          </div>
-          <div className="flex items-center justify-between">
-            <span className="text-zinc-300">Scene Dots</span>
-            <Switch
-              checked={settings.showProgressDots}
-              onCheckedChange={(c) => handleUpdateSetting("showProgressDots", c)}
-            />
           </div>
         </div>
       </div>

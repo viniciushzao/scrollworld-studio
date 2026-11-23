@@ -8,13 +8,14 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        default: "bg-cyan-500 text-black font-semibold hover:bg-cyan-400 shadow-md shadow-cyan-500/20",
+        default: "bg-primary text-primary-foreground hover:bg-primary/90 shadow-md shadow-primary/25",
         destructive: "bg-destructive text-destructive-foreground hover:bg-destructive/90",
         outline: "border border-input bg-background/50 hover:bg-accent hover:text-accent-foreground backdrop-blur-md",
         secondary: "bg-secondary text-secondary-foreground hover:bg-secondary/80",
         ghost: "hover:bg-accent hover:text-accent-foreground",
         link: "text-primary underline-offset-4 hover:underline",
-        glass: "border border-white/10 bg-white/5 text-white hover:bg-white/10 backdrop-blur-md",
+        glass: "border border-black/10 dark:border-white/10 bg-black/[0.04] dark:bg-white/5 text-foreground hover:bg-black/[0.08] dark:hover:bg-white/10 backdrop-blur-md",
+        applePrimary: "apple-button-primary rounded-full font-semibold !text-white",
       },
       size: {
         default: "h-10 px-4 py-2",

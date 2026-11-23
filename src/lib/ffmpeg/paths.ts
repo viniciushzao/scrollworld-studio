@@ -7,6 +7,14 @@ function findBinary(binaryName: "ffmpeg" | "ffprobe"): string {
     return envVar;
   }
 
+  try {
+    const pkgName = `@${binaryName}-installer/${binaryName}`;
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const installer = require(pkgName);
+    if (installer?.path && fs.existsSync(installer.path)) {
+      return installer.path;
+    }
+  } catch {}
   const root = process.cwd();
   const exeName = process.platform === "win32" ? `${binaryName}.exe` : binaryName;
   const platformPkg =

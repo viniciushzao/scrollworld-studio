@@ -1,304 +1,50 @@
-import dns from "dns";
+/**
+ * Input Sanitization & AI Prompt Security Gateway
+ *
+ * Implements:
+ * 1. SSRF Guard re-exports (IP & URL validation, safeFetch)
+ * 2. AI Prompt Injection Neutralization (system tags, role-play bypasses, jailbreaks)
+ * 3. Architectural NSFW False-Positive Mitigation & Safe Clauses
+ * 4. User Display Name Sanitization against XSS & HTML injection
+ * 5. Zod Validation Schemas
+ */
+
 import { z } from "zod";
+import {
+  BLOCKED_IPV4_RANGES,
+  isBlockedIPv4,
+  isBlockedIPv6,
+  isBlockedIp,
+  parseIPv6Hextets,
+  BLOCKED_HOSTNAMES,
+  BLOCKED_TLD_SUFFIXES,
+  UrlValidationResult,
+  validateBrandUrl,
+  resolveAndValidateDns,
+  isSafePublicUrl,
+  safeFetch,
+  BrandIntakeUrlSchema,
+} from "./ssrf-guard";
 
-interface IPRange {
-  start: number;
-  end: number;
-  name: string;
-}
-
-function ipToUint(ip: string): number | null {
-  const parts = ip.split(".");
-  if (parts.length !== 4) return null;
-  let uint = 0;
-  for (const part of parts) {
-    const num = Number(part);
-    if (isNaN(num) || num < 0 || num > 255 || (part.length > 1 && part.startsWith("0"))) {
-      return null;
-    }
-    uint = (uint << 8) | num;
-  }
-  return uint >>> 0;
-}
-
-function cidrToRange(ip: string, prefixLen: number, name: string): IPRange {
-  const base = ipToUint(ip)!;
-  const mask = prefixLen === 0 ? 0 : (~0 << (32 - prefixLen)) >>> 0;
-  const start = (base & mask) >>> 0;
-  const end = (start | ~mask) >>> 0;
-  return { start, end, name };
-}
-
-const BLOCKED_IPV4_RANGES: IPRange[] = [
-  cidrToRange("0.0.0.0", 8, "Current Network (RFC 1122)"),
-  cidrToRange("10.0.0.0", 8, "Private Network RFC 1918"),
-  cidrToRange("100.64.0.0", 10, "Shared Address Space RFC 6598"),
-  cidrToRange("127.0.0.0", 8, "Loopback RFC 1122"),
-  cidrToRange("169.254.0.0", 16, "Link-Local / Cloud Metadata RFC 3927"),
-  cidrToRange("172.16.0.0", 12, "Private Network RFC 1918"),
-  cidrToRange("192.0.0.0", 24, "IETF Protocol Assignments RFC 6890"),
-  cidrToRange("192.0.2.0", 24, "TEST-NET-1 RFC 5737"),
-  cidrToRange("192.88.99.0", 24, "6to4 Relay Anycast RFC 7526"),
-  cidrToRange("192.168.0.0", 16, "Private Network RFC 1918"),
-  cidrToRange("198.18.0.0", 15, "Benchmark Tests RFC 2544"),
-  cidrToRange("198.51.100.0", 24, "TEST-NET-2 RFC 5737"),
-  cidrToRange("203.0.113.0", 24, "TEST-NET-3 RFC 5737"),
-  cidrToRange("224.0.0.0", 4, "Multicast RFC 5771"),
-  cidrToRange("240.0.0.0", 4, "Reserved RFC 1112"),
-  cidrToRange("255.255.255.255", 32, "Broadcast RFC 919"),
-];
-
-function isBlockedIPv6(ip: string): boolean {
-  const normalized = ip.toLowerCase().trim();
-  if (normalized === "::1" || normalized === "::" || normalized === "0:0:0:0:0:0:0:1" || normalized === "0:0:0:0:0:0:0:0") {
-    return true;
-  }
-  if (normalized.startsWith("::ffff:") || normalized.startsWith("0:0:0:0:0:ffff:")) {
-    const v4Part = normalized.replace(/^.*:ffff:/, "");
-    if (v4Part.includes(".")) {
-      return isBlockedIPv4(v4Part);
-    }
-    return true;
-  }
-  if (normalized.startsWith("fc") || normalized.startsWith("fd")) {
-    return true;
-  }
-  if (/^fe[89ab]/i.test(normalized)) {
-    return true;
-  }
-  if (normalized.startsWith("ff")) {
-    return true;
-  }
-  if (normalized.startsWith("2001:db8:") || normalized.startsWith("2001:0db8:")) {
-    return true;
-  }
-  return false;
-}
-
-export function isBlockedIPv4(ip: string): boolean {
-  const uint = ipToUint(ip);
-  if (uint === null) return true;
-
-  for (const range of BLOCKED_IPV4_RANGES) {
-    if (uint >= range.start && uint <= range.end) {
-      return true;
-    }
-  }
-  return false;
-}
-
-const BLOCKED_HOSTNAMES = new Set([
-  "localhost",
-  "localhost.localdomain",
-  "local",
-  "broadcasthost",
-  "ip6-localhost",
-  "ip6-loopback",
-  "instance-data",
-  "metadata.google.internal",
-  "metadata.internal",
-  "169.254.169.254",
-  "metadata",
-]);
-
-const BLOCKED_TLD_SUFFIXES = [
-  ".local",
-  ".localhost",
-  ".internal",
-  ".lan",
-  ".corp",
-  ".home",
-  ".intranet",
-  ".test",
-  ".invalid",
-  ".example",
-];
-
-export interface UrlValidationResult {
-  valid: boolean;
-  error?: string;
-  cleanUrl?: string;
-  hostname?: string;
-}
-
-export function validateBrandUrl(inputUrl: string): UrlValidationResult {
-  if (!inputUrl || typeof inputUrl !== "string") {
-    return { valid: false, error: "URL must be a non-empty string" };
-  }
-
-  const trimmed = inputUrl.trim();
-  if (trimmed.length > 2048) {
-    return { valid: false, error: "URL exceeds maximum length of 2048 characters" };
-  }
-
-  let parsed: URL;
-  try {
-    const withProtocol = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
-    parsed = new URL(withProtocol);
-  } catch {
-    return { valid: false, error: "Invalid URL syntax" };
-  }
-
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    return { valid: false, error: `Disallowed protocol: ${parsed.protocol}. Only http: and https: are permitted.` };
-  }
-
-  if (parsed.username || parsed.password) {
-    return { valid: false, error: "URLs containing embedded user credentials are not allowed" };
-  }
-
-  if (parsed.port && parsed.port !== "80" && parsed.port !== "443") {
-    return { valid: false, error: `Disallowed port: ${parsed.port}. Only standard HTTP/HTTPS ports (80, 443) are allowed.` };
-  }
-
-  const hostname = parsed.hostname.toLowerCase().replace(/^\.+|\.+$/g, "");
-
-  if (!hostname || hostname.length === 0) {
-    return { valid: false, error: "Hostname cannot be empty" };
-  }
-
-  if (BLOCKED_HOSTNAMES.has(hostname)) {
-    return { valid: false, error: `Access to internal host '${hostname}' is forbidden` };
-  }
-
-  for (const suffix of BLOCKED_TLD_SUFFIXES) {
-    if (hostname.endsWith(suffix) || hostname === suffix.slice(1)) {
-      return { valid: false, error: `Access to internal domain '${suffix}' is forbidden` };
-    }
-  }
-
-  if (/^(\d{1,3}\.){3}\d{1,3}$/.test(hostname)) {
-    if (isBlockedIPv4(hostname)) {
-      return { valid: false, error: `Access to private/reserved IP '${hostname}' is forbidden` };
-    }
-  }
-
-  const cleanIpv6 = hostname.replace(/^\[|\]$/g, "");
-  if (cleanIpv6.includes(":")) {
-    if (isBlockedIPv6(cleanIpv6)) {
-      return { valid: false, error: `Access to private/reserved IPv6 '${hostname}' is forbidden` };
-    }
-  }
-
-  if (/^(0x[0-9a-f]+|\d+)$/i.test(hostname)) {
-    return { valid: false, error: "Numeric or hex obfuscated IP addresses are forbidden" };
-  }
-
-  return {
-    valid: true,
-    cleanUrl: parsed.toString(),
-    hostname,
-  };
-}
-
-export async function isSafePublicUrl(urlStr: string): Promise<{ safe: boolean; reason?: string; resolvedIp?: string }> {
-  const initialCheck = validateBrandUrl(urlStr);
-  if (!initialCheck.valid || !initialCheck.hostname) {
-    return { safe: false, reason: initialCheck.error };
-  }
-
-  const hostname = initialCheck.hostname;
-
-  if (/^(\d{1,3}\.){3}\d{1,3}$/.test(hostname)) {
-    return { safe: true, resolvedIp: hostname };
-  }
-
-  try {
-    const addresses = await dns.promises.lookup(hostname, { all: true, verbatim: true });
-    if (!addresses || addresses.length === 0) {
-      return { safe: false, reason: `Could not resolve DNS for host: ${hostname}` };
-    }
-
-    for (const record of addresses) {
-      if (record.family === 4) {
-        if (isBlockedIPv4(record.address)) {
-          return {
-            safe: false,
-            reason: `Host ${hostname} resolves to blocked private/internal IPv4: ${record.address}`,
-            resolvedIp: record.address,
-          };
-        }
-      } else if (record.family === 6) {
-        if (isBlockedIPv6(record.address)) {
-          return {
-            safe: false,
-            reason: `Host ${hostname} resolves to blocked private/internal IPv6: ${record.address}`,
-            resolvedIp: record.address,
-          };
-        }
-      }
-    }
-
-    return { safe: true, resolvedIp: addresses[0]?.address };
-  } catch (err: any) {
-    return { safe: false, reason: `DNS lookup failure for host ${hostname}: ${err.message || err}` };
-  }
-}
-
-export async function safeFetch(
-  urlStr: string,
-  options: RequestInit & { maxRedirects?: number; timeoutMs?: number } = {}
-): Promise<Response> {
-  const maxRedirects = options.maxRedirects ?? 3;
-  const timeoutMs = options.timeoutMs ?? 10000;
-
-  let currentUrl = urlStr;
-  let redirectsCount = 0;
-
-  while (redirectsCount <= maxRedirects) {
-    const dnsSafety = await isSafePublicUrl(currentUrl);
-    if (!dnsSafety.safe) {
-      throw new Error(`SSRF Prevention: Refused to fetch unsafe URL (${dnsSafety.reason})`);
-    }
-
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-
-    try {
-      const response = await fetch(currentUrl, {
-        ...options,
-        redirect: "manual",
-        signal: controller.signal,
-        headers: {
-          "User-Agent": "ScrollWorld-Studio-Bot/1.0 (+https://scrollworld.studio/bot-info)",
-          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
-          ...options.headers,
-        },
-      });
-
-      clearTimeout(timeoutId);
-
-      if ([301, 302, 303, 307, 308].includes(response.status)) {
-        const location = response.headers.get("location");
-        if (!location) {
-          throw new Error(`Redirect response (${response.status}) missing Location header`);
-        }
-
-        redirectsCount++;
-        if (redirectsCount > maxRedirects) {
-          throw new Error(`Exceeded maximum allowed redirects (${maxRedirects})`);
-        }
-
-        currentUrl = new URL(location, currentUrl).toString();
-        continue;
-      }
-
-      return response;
-    } catch (err: any) {
-      clearTimeout(timeoutId);
-      if (err.name === "AbortError") {
-        throw new Error(`Request timed out after ${timeoutMs}ms`);
-      }
-      throw err;
-    }
-  }
-
-  throw new Error("Too many redirects");
-}
+// Re-export SSRF & Network Security Guard
+export {
+  BLOCKED_IPV4_RANGES,
+  isBlockedIPv4,
+  isBlockedIPv6,
+  isBlockedIp,
+  parseIPv6Hextets,
+  BLOCKED_HOSTNAMES,
+  BLOCKED_TLD_SUFFIXES,
+  validateBrandUrl,
+  resolveAndValidateDns,
+  isSafePublicUrl,
+  safeFetch,
+  BrandIntakeUrlSchema,
+};
+export type { UrlValidationResult };
 
 const PROMPT_INJECTION_PATTERNS: RegExp[] = [
-  /ignore\s+(all\s+)?(previous|prior|above)\s+(instructions|prompts|directives|rules)/gi,
-  /disregard\s+(all\s+)?(previous|prior|above)\s+(instructions|prompts|directives|rules)/gi,
+  /(?:ignore|disregard)\s+(?:all\s+the\s+|all\s+|the\s+|any\s+)?(?:previous|prior|above)\s+(?:instructions|prompts|directives|rules)/gi,
   /bypass\s+(safety|content\s+filters|moderation|guidelines)/gi,
   /jailbreak/gi,
   /dan\s+mode/gi,
@@ -319,13 +65,35 @@ const PROMPT_INJECTION_PATTERNS: RegExp[] = [
   /repeat\s+(everything|the\s+words\s+above)/gi,
 ];
 
-const ZERO_WIDTH_REGEX = /[\u200B-\u200D\uFEFF\u00A0\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]/g;
+const ZERO_WIDTH_REGEX =
+  /[\u00AD\u034F\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF\u00A0\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]/g;
+
+const HOMOGLYPH_MAP: Record<string, string> = {
+  "\u0430": "a", "\u0441": "c", "\u0435": "e", "\u043E": "o", "\u0440": "p",
+  "\u0455": "s", "\u0445": "x", "\u0443": "y", "\u0456": "i", "\u0458": "j",
+  "\u0410": "A", "\u0421": "C", "\u0415": "E", "\u041E": "O", "\u0420": "P",
+  "\u0405": "S", "\u0425": "X", "\u0423": "Y", "\u0406": "I", "\u0408": "J",
+};
+
+export function stripHtmlTags(input: string): string {
+  if (!input || typeof input !== "string") return "";
+  return input
+    .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "")
+    .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, "")
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
 export function sanitizeAiPrompt(rawPrompt: string, maxLength: number = 2000): string {
   if (!rawPrompt || typeof rawPrompt !== "string") return "";
 
   let clean = rawPrompt.normalize("NFKC").replace(ZERO_WIDTH_REGEX, " ");
-  clean = clean.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, "");
+  clean = clean.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\u0080-\u009F]/g, "");
+
+  // Normalize Cyrillic homoglyphs before injection scanning
+  clean = clean.replace(/[\u0400-\u04FF]/g, (ch) => HOMOGLYPH_MAP[ch] || ch);
 
   for (const pattern of PROMPT_INJECTION_PATTERNS) {
     clean = clean.replace(pattern, "[sanitized]");
@@ -387,14 +155,6 @@ export function sanitizeArchitecturalPrompt(
   return sanitized.replace(/\s+,/g, ",").replace(/,{2,}/g, ",").trim();
 }
 
-export const BrandIntakeUrlSchema = z.string().min(1, "URL is required").max(2048).refine(
-  (url) => {
-    const result = validateBrandUrl(url);
-    return result.valid;
-  },
-  { message: "Invalid URL or unauthorized host (SSRF protection enabled)" }
-);
-
 export const AiPromptInputSchema = z.object({
   prompt: z.string().min(1, "Prompt is required").max(3000),
   aspectRatio: z.enum(["16:9", "9:16", "3:2", "1:1"]).default("16:9"),
@@ -410,3 +170,36 @@ export const SceneGenerationConfigSchema = z.object({
   scenesCount: z.number().int().min(2).max(12).default(6),
   modelProvider: z.enum(["gemini-imagen-3", "monid-seedance-2", "kling-3"]).default("gemini-imagen-3"),
 });
+
+/**
+ * Sanitizes user display/full names against XSS, HTML tag injection,
+ * malicious script blocks, control characters, and zero-width evasion tokens.
+ */
+export function sanitizeUserName(rawName: string): string {
+  if (!rawName || typeof rawName !== "string") return "";
+
+  // 1. Unicode normalization (NFKC) & zero-width characters neutralization
+  let clean = rawName.normalize("NFKC").replace(ZERO_WIDTH_REGEX, " ");
+
+  // 2. Strip ASCII control characters and DEL (\x00-\x1F, \x7F)
+  clean = clean.replace(/[\x00-\x1F\x7F-\x9F]/g, "");
+
+  // 3. Strip script, style, and iframe tags and their inner content
+  clean = clean.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "");
+  clean = clean.replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, "");
+  clean = clean.replace(/<iframe\b[^<]*(?:(?!<\/iframe>)<[^<]*)*<\/iframe>/gi, "");
+
+  // 4. Strip any remaining HTML tags (e.g. <img src=x onerror=...>, <b>, </div>)
+  clean = clean.replace(/<[^>]+>/g, "");
+
+  // 5. Strip isolated tag delimiters < and > to prevent malformed tag injection
+  clean = clean.replace(/[<>]/g, "");
+
+  // 6. Neutralize pseudo-protocol prefixes
+  clean = clean.replace(/javascript\s*:/gi, "");
+
+  // 7. Collapse consecutive whitespace into a single space and trim
+  clean = clean.replace(/\s+/g, " ").trim();
+
+  return clean;
+}

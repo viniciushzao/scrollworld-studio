@@ -32,3 +32,23 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# media and uploads
+/public/uploads/*
+!/public/uploads/.gitkeep
+/public/generated/*
+!/public/generated/.gitkeep
+/public/downloads/*
+!/public/downloads/.gitkeep
+*.mp4
+*.zip
+Exemplo2 ScrollWb/
+
+# knowledge graph and agent local cache
+graphify-out/
+.agents/
+.ai-memory.toml
+local-agent-server/
+*.tmp
+Proximos prompts 09 10.txt
+implementation_plan*.md

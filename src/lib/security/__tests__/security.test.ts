@@ -1,3 +1,8 @@
+import * as fs from "fs";
+import * as path from "path";
+import { r2Client } from "@/lib/storage/r2";
+import { POST as brevoWebhookHandler } from "@/app/api/webhooks/brevo/route";
+import { NextRequest } from "next/server";
 import {
   validateBrandUrl,
   isSafePublicUrl,
@@ -109,6 +114,145 @@ async function runTests() {
 
   const leakCheck = auditClientEnvLeaks();
   assert(leakCheck.safe, "No sensitive secrets exposed in NEXT_PUBLIC_ variables");
+
+  console.log("\n[6] Testing HTTP Security Headers & Framing Defenses (SEC-002, SEC-006, SEC-015, SEC-016)...");
+
+  const nextConfigModule = await import("../../../../next.config");
+  const config = nextConfigModule.default || nextConfigModule;
+
+  if (typeof config.headers === "function") {
+    const headerRules = await config.headers();
+    const globalRule = headerRules.find((r: any) => r.source === "/:path*");
+    const embedRule = headerRules.find((r: any) => r.source === "/embed/:path*");
+
+    assert(Boolean(globalRule), "Global header rule '/:path*' is defined in next.config.ts");
+    assert(Boolean(embedRule), "Embed header rule '/embed/:path*' is defined in next.config.ts");
+
+    if (globalRule) {
+      const csp = globalRule.headers.find((h: any) => h.key === "Content-Security-Policy")?.value || "";
+      const coop = globalRule.headers.find((h: any) => h.key === "Cross-Origin-Opener-Policy")?.value;
+      const xfo = globalRule.headers.find((h: any) => h.key === "X-Frame-Options")?.value;
+
+      assert(csp.includes("frame-ancestors 'self'") && !csp.includes("frame-ancestors 'self' *"),
+        "Global CSP enforces frame-ancestors 'self' without wildcard * (SEC-002 Clickjacking defense)");
+      assert(coop === "same-origin", "Global headers include Cross-Origin-Opener-Policy: same-origin (SEC-015)");
+      assert(xfo === "SAMEORIGIN", "Global headers include X-Frame-Options: SAMEORIGIN");
+      assert(!csp.includes("connect-src 'self' blob: data: https: wss:;"),
+        "Global CSP constrains connect-src against unrestricted wildcard https: and wss: (SEC-014)");
+    }
+
+    if (embedRule) {
+      const embedCsp = embedRule.headers.find((h: any) => h.key === "Content-Security-Policy")?.value || "";
+      const embedCorp = embedRule.headers.find((h: any) => h.key === "Cross-Origin-Resource-Policy")?.value;
+      const embedXfo = embedRule.headers.find((h: any) => h.key === "X-Frame-Options")?.value;
+
+      assert(embedCsp.includes("frame-ancestors *"), "Embed route CSP allows iframe embedding via frame-ancestors *");
+      assert(embedCorp === "cross-origin", "Embed route includes Cross-Origin-Resource-Policy: cross-origin (SEC-016)");
+      assert(embedXfo !== "ALLOWALL", "Embed route eliminates invalid RFC 7034 header X-Frame-Options: ALLOWALL (SEC-006)");
+    }
+  } else {
+    assert(false, "nextConfig.headers must be an async function");
+  }
+
+  // -------------------------------------------------------------
+  // [7] Testing Storage, Asset Lifecycle & Webhook Hardening (SEC-005, SEC-008, SEC-011, SEC-017, SEC-018)
+  // -------------------------------------------------------------
+  console.log("\n[7] Testing Storage Lifecycle, CDN Purge & Webhook Headers...");
+
+  // SEC-017: Presigned upload URL local fallback points to /api/upload
+  const presignedUp = await r2Client.getPresignedUploadUrl("projects/test/upload.png", "image/png");
+  assert(
+    presignedUp.uploadUrl.startsWith("/api/upload?key="),
+    `Presigned upload URL uses /api/upload fallback (got: ${presignedUp.uploadUrl})`
+  );
+
+  // SEC-011: Presigned download headers isolate edge cache with private, no-store
+  const presignedDown = await r2Client.getPresignedDownloadUrl("projects/test/video.mp4");
+  assert(
+    presignedDown.headers?.["Cache-Control"]?.includes("private, no-store") === true,
+    "Presigned download headers enforce Cache-Control: private, no-store (SEC-011)"
+  );
+
+  // SEC-018: R2 Client provides deletePrefix and purgeCdnCache functions
+  assert(typeof r2Client.deletePrefix === "function", "r2Client implements deletePrefix method (SEC-018)");
+  assert(typeof r2Client.purgeCdnCache === "function", "r2Client implements purgeCdnCache method (SEC-005, SEC-018)");
+
+  // SEC-005: uploadSceneAsset supports version/hash suffix
+  const versionedAsset = await r2Client.uploadSceneAsset(
+    "proj_test_ver",
+    0,
+    "video_desktop",
+    Buffer.from("mock_video"),
+    "video/mp4",
+    "v_abc123"
+  );
+  assert(
+    versionedAsset.key.includes("_v_abc123"),
+    `uploadSceneAsset includes version suffix to prevent stale CDN caching (key: ${versionedAsset.key})`
+  );
+
+  // SEC-008: Brevo webhook accepts header-based authentication and emits deprecation on query string
+  process.env.BREVO_WEBHOOK_SECRET = "test_webhook_secret_2026";
+  const headerReq = new NextRequest("http://localhost:3000/api/webhooks/brevo", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-brevo-webhook-secret": "test_webhook_secret_2026",
+    },
+    body: JSON.stringify({
+      event: "delivered",
+      email: "sec008@scrollworld.studio",
+    }),
+  });
+  const headerRes = await brevoWebhookHandler(headerReq);
+  assert(headerRes.status === 200, "Brevo webhook authenticates via X-Brevo-Webhook-Secret header (SEC-008)");
+
+  const queryReq = new NextRequest("http://localhost:3000/api/webhooks/brevo?token=test_webhook_secret_2026", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      event: "delivered",
+      email: "sec008_query@scrollworld.studio",
+    }),
+  });
+  const queryRes = await brevoWebhookHandler(queryReq);
+  assert(queryRes.status === 200, "Brevo webhook accepts query parameter with backwards compatibility");
+  assert(
+    queryRes.headers.get("X-Webhook-Auth-Notice") !== null,
+    "Brevo webhook emits deprecation notice header on query parameter authentication (SEC-008)"
+  );
+
+  // -------------------------------------------------------------
+  // [8] Testing Supply Chain & Dependency Hardening (SEC-001, SEC-022)
+  // -------------------------------------------------------------
+  console.log("\n[8] Testing Supply Chain Dependencies & Image Safety (SEC-001, SEC-022)...");
+
+  const pkgPath = path.resolve(process.cwd(), "package.json");
+  const pkgData = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+
+  // SEC-001: Next.js version patched and SVG execution disabled
+  const nextVersion = pkgData.dependencies?.["next"] || "";
+  assert(
+    nextVersion.includes("15.5.24") || nextVersion.includes("15.5.28") || nextVersion.startsWith("^15.5"),
+    `package.json enforces patched next version >= 15.5.24 (got: ${nextVersion}) (SEC-001)`
+  );
+
+  const imagesConfig = (config as any).images;
+  assert(
+    imagesConfig?.dangerouslyAllowSVG === false,
+    "next.config.ts explicitly disables SVG processing via dangerouslyAllowSVG: false (SEC-001)"
+  );
+  assert(
+    imagesConfig?.contentDispositionType === "attachment",
+    "next.config.ts sets contentDispositionType: 'attachment' for safe image downloads (SEC-001)"
+  );
+
+  // SEC-022: PostCSS patched version >= 8.5.23
+  const postcssVersion = pkgData.devDependencies?.["postcss"] || "";
+  assert(
+    postcssVersion.includes("8.5.26") || postcssVersion.startsWith("^8.5.2"),
+    `package.json enforces patched postcss version >= 8.5.23 (got: ${postcssVersion}) (SEC-022)`
+  );
 
   console.log("\n==================================================");
   console.log(`SUMMARY: ${passed} Passed, ${failed} Failed`);

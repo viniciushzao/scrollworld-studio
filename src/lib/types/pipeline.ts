@@ -50,6 +50,7 @@ export interface VideoGenerationTaskRequest {
   durationSeconds?: number;
   preferredModel?: "seedance-2.0" | "kling-3.0" | string;
   maxRetries?: number;
+  disallowMockFallback?: boolean;
 }
 
 export interface VideoTaskStatus {
@@ -90,19 +91,27 @@ export interface BoundaryFrameExtractionResult {
   lastFramePublicUrl?: string;
   durationSeconds: number;
   fps: number;
+  width?: number;
+  height?: number;
 }
 
 export interface TranscodePresetConfig {
-  name: "desktop-1080p-gop8" | "mobile-720p-gop4";
+  name: "desktop-1080p-gop8" | "mobile-720p-gop4" | "desktop-webm-vp9" | "mobile-webm-vp9" | string;
   resolution: { width: number; height: number };
   gopSize: number;
   keyintMin: number;
+  scThreshold?: number;
   crf: number;
-  preset: "slow" | "medium" | "fast";
-  unsharpFilter: string;
-  movFlags: string;
+  preset: "ultrafast" | "superfast" | "veryfast" | "faster" | "fast" | "medium" | "slow" | "slower" | "veryslow" | "good" | string;
+  unsharpFilter?: string;
+  movFlags?: string;
   videoCodec: string;
+  pixelFormat?: string;
   audioDisabled: boolean;
+  bitrate?: string;
+  cpuUsed?: number;
+  rowMt?: number;
+  container?: "mp4" | "webm" | string;
 }
 
 export interface KnockoutOptions {
@@ -114,10 +123,12 @@ export interface KnockoutOptions {
 
 export interface StorageUploadOptions {
   key: string;
-  buffer: Buffer | Uint8Array;
-  contentType: string;
+  buffer?: Buffer | Uint8Array | ArrayBuffer | string;
+  stream?: NodeJS.ReadableStream | ReadableStream;
+  contentType?: string;
   isPublic?: boolean;
   cacheControl?: string;
+  metadata?: Record<string, string>;
 }
 
 export interface StorageUploadResult {
@@ -126,6 +137,34 @@ export interface StorageUploadResult {
   publicCdnUrl: string;
   sizeBytes: number;
   etag?: string;
+  contentType?: string;
+}
+
+export interface StorageRangeResult {
+  stream: NodeJS.ReadableStream | ReadableStream | Buffer;
+  statusCode: 200 | 206 | 416;
+  contentType: string;
+  contentLength: number;
+  contentRange?: string;
+  acceptRanges: "bytes";
+  cacheControl: string;
+  etag?: string;
+  totalSize: number;
+}
+
+export interface PresignedUploadResult {
+  uploadUrl: string;
+  key: string;
+  publicCdnUrl: string;
+  expiresInSeconds: number;
+  headers?: Record<string, string>;
+}
+
+export interface PresignedDownloadResult {
+  downloadUrl: string;
+  key: string;
+  expiresInSeconds: number;
+  headers?: Record<string, string>;
 }
 
 export interface BrandAnalysisResult {

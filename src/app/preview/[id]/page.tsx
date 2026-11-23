@@ -1,95 +1,237 @@
-"use client";
-
-import React, { useEffect, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { Metadata } from "next";
+import { notFound } from "next/navigation";
+import { headers } from "next/headers";
+import { ProjectRepository, DBProject } from "@/lib/db/repository";
 import { SAMPLE_WORLDS } from "@/lib/data/sample-worlds";
-import { StudioProject } from "@/lib/types/studio";
-import { StudioClient } from "@/lib/api/studio-client";
-import { ScrollWorldPlayer } from "@/components/player/ScrollWorldPlayer";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import {
-  ArrowLeft,
-  Share2,
-  Sparkles,
-  Check,
-} from "lucide-react";
-import Link from "next/link";
+import { ArtStylePreset, CameraMotion, ProjectSettings, StudioProject } from "@/lib/types/studio";
+import { extractSceneHdUrls, SceneMedia } from "@/lib/engine/types";
+import { normalizeMediaUrl } from "@/lib/storage/r2-utils";
+import { PreviewClient } from "./PreviewClient";
 
-export default function PreviewPage() {
-  const params = useParams();
-  const id = params?.id as string;
+interface PageProps {
+  params: Promise<{ id: string }>;
+}
 
-  const [project, setProject] = useState<StudioProject | null>(null);
-  const [copied, setCopied] = useState(false);
-  const [viewportMode, setViewportMode] = useState<"desktop" | "mobile">("desktop");
+const VALID_ART_STYLES: ReadonlyArray<ArtStylePreset> = [
+  "hyper-realistic",
+  "cinematic-scifi",
+  "luxury-editorial",
+  "minimalist-apple",
+  "cyberpunk-neon",
+  "organic-nature",
+  "retro-futuristic",
+  "isometric-3d",
+];
 
-  useEffect(() => {
-    if (!id) return;
-    const all = StudioClient.getProjects();
-    const found = all.find((p) => p.id === id) || SAMPLE_WORLDS[0];
-    setProject(found);
+const VALID_CAMERA_MOTIONS: ReadonlyArray<CameraMotion> = [
+  "forward-dive",
+  "orbital-pan",
+  "macro-zoom",
+  "infinite-plunge",
+  "spiral-ascend",
+  "gentle-glide",
+];
 
-    if (typeof window !== "undefined" && window.innerWidth < 768) {
-      setViewportMode("mobile");
+function toArtStyle(raw?: string): ArtStylePreset {
+  return VALID_ART_STYLES.find((s) => s === raw) ?? "hyper-realistic";
+}
+
+function toCameraMotion(raw?: string): CameraMotion {
+  return VALID_CAMERA_MOTIONS.find((m) => m === raw) ?? "forward-dive";
+}
+
+function toProjectStatus(raw?: string): StudioProject["status"] {
+  const lower = raw?.toLowerCase();
+  if (lower === "draft" || lower === "generating" || lower === "ready" || lower === "error") {
+    return lower;
+  }
+  return "ready";
+}
+
+/**
+ * Maps database project record into client-ready StudioProject format.
+ */
+function formatProject(dbProject: DBProject): StudioProject {
+  const scenes: SceneMedia[] = (dbProject.scenes || []).map((s, idx) => {
+    let videoDesktop = s.videoDesktopUrl || "";
+    let videoMobile = s.videoMobileUrl || "";
+
+    if (!videoDesktop && s.videoClips && s.videoClips.length > 0) {
+      const diveClip =
+        s.videoClips.find((c) => c.type === "DIVE" && c.status === "READY") || s.videoClips[0];
+      if (diveClip) {
+        videoDesktop = diveClip.url;
+        if (diveClip.aspectRatio === "9:16" || diveClip.resolution?.includes("720x1280")) {
+          videoMobile = diveClip.url;
+        }
+      }
     }
-  }, [id]);
 
-  const handleShare = () => {
-    if (typeof window === "undefined") return;
-    navigator.clipboard.writeText(window.location.href);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    const connectorClip = s.videoClips?.find((c) => c.type === "CONNECTOR");
+    const { videoHdDesktopUrl, videoHdMobileUrl } = extractSceneHdUrls(s.metadata);
+    const resolvedPoster = normalizeMediaUrl(s.stillPosterUrl || s.knockoutUrl || "");
+
+    return {
+      id: s.id || `scene-${idx}`,
+      index: s.order ?? idx,
+      title: s.title || `Scene ${idx + 1}`,
+      subtitle: s.subtitle || "",
+      description: s.description || "",
+      prompt: s.prompt || "",
+      stillPosterUrl: resolvedPoster,
+      stillUrl: resolvedPoster,
+      firstFramePosterUrl: normalizeMediaUrl(s.firstFramePosterUrl) || resolvedPoster,
+      lastFramePosterUrl: normalizeMediaUrl(s.lastFramePosterUrl) || resolvedPoster,
+      connectorVideoUrl: normalizeMediaUrl(s.connectorVideoUrl || connectorClip?.url) || undefined,
+      videoDesktopUrl: normalizeMediaUrl(videoDesktop),
+      videoMobileUrl: normalizeMediaUrl(videoMobile || videoDesktop),
+      videoHdDesktopUrl: normalizeMediaUrl(videoHdDesktopUrl) || undefined,
+      videoHdMobileUrl: normalizeMediaUrl(videoHdMobileUrl) || undefined,
+      duration: s.duration || 4.0,
+      diveScrollPx: s.diveScrollPx || 1200,
+      lingerFactor: s.lingerFactor ?? 0.35,
+      tags: Array.isArray(s.tags) ? s.tags : [],
+      cta: s.ctaText ? { text: s.ctaText, url: s.ctaUrl || "#" } : undefined,
+    };
+  });
+
+  const extraSettings =
+    dbProject.settings && typeof dbProject.settings === "object"
+      ? (dbProject.settings as Partial<ProjectSettings>)
+      : {};
+
+  return {
+    id: dbProject.id,
+    title: dbProject.title || "Untitled OrbitFlow Experience",
+    description: dbProject.description || "Interactive spatial scroll experience",
+    brandUrl: dbProject.brand?.url || undefined,
+    artStyle: toArtStyle(dbProject.artStyle),
+    cameraMotion: toCameraMotion(dbProject.cameraMotion),
+    status: toProjectStatus(dbProject.status),
+    createdAt:
+      dbProject.createdAt instanceof Date
+        ? dbProject.createdAt.toISOString()
+        : String(dbProject.createdAt || new Date().toISOString()),
+    updatedAt:
+      dbProject.updatedAt instanceof Date
+        ? dbProject.updatedAt.toISOString()
+        : String(dbProject.updatedAt || new Date().toISOString()),
+    settings: {
+      aspectRatio: dbProject.aspectRatio === "9:16" ? "9:16" : "16:9",
+      dampingFactor: dbProject.dampingFactor ?? 0.18,
+      lingerFactor: dbProject.lingerFactor ?? 0.35,
+      scrollSensitivity: dbProject.scrollSensitivity ?? 1.0,
+      enableAudio: dbProject.enableAudio ?? false,
+      audioUrl: dbProject.audioUrl || undefined,
+      themeColor: dbProject.brand?.accentColor || "#06b6d4",
+      fontFamily: dbProject.brand?.typography || "Plus Jakarta Sans",
+      showOverlayText: true,
+      showScrollIndicator: true,
+      showProgressDots: true,
+      ...extraSettings,
+    },
+    scenes,
   };
+}
 
-  if (!project) {
-    return (
-      <div className="flex-1 flex items-center justify-center bg-black text-white p-6">
-        <div className="text-center space-y-3">
-          <Sparkles className="h-8 w-8 text-cyan-400 mx-auto animate-spin-slow" />
-          <p className="text-sm font-mono text-zinc-400">Loading ScrollWorld Experience...</p>
-        </div>
-      </div>
-    );
+async function getProjectData(id: string): Promise<StudioProject | null> {
+  try {
+    const dbProj = await ProjectRepository.findByIdOrSlug(id);
+    if (dbProj) {
+      let authUserId: string | null = null;
+      let authUserRole: string | null = null;
+      try {
+        const headerList = await headers();
+        authUserId = headerList.get("x-user-id");
+        authUserRole = headerList.get("x-user-role");
+      } catch {}
+
+      const isPublic = Boolean(
+        dbProj.isPublic === true || (dbProj.isPublic !== false && !dbProj.userId)
+      );
+
+      const isOwnerOrAdmin = Boolean(
+        (authUserId && dbProj.userId === authUserId) || authUserRole === "ADMIN"
+      );
+
+      if (!isPublic && !isOwnerOrAdmin) {
+        return null;
+      }
+
+      return formatProject(dbProj);
+    }
+  } catch (err) {
+    console.error(`[PreviewPage] Error querying repository for id "${id}":`, err);
   }
 
-  return (
-    <div className="relative w-full h-[calc(100vh-4rem)] bg-black overflow-hidden flex items-center justify-center">
-      <div className="pointer-events-auto absolute top-4 left-4 right-4 z-40 flex items-center justify-between">
-        <Link href="/studio">
-          <Button
-            size="sm"
-            variant="glass"
-            className="gap-2 rounded-2xl text-xs bg-black/60 backdrop-blur-xl border border-white/10 hover:bg-black/80"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Back to Studio</span>
-          </Button>
-        </Link>
-
-        <div className="flex items-center gap-2">
-          <Button
-            size="sm"
-            variant="glass"
-            onClick={handleShare}
-            className="gap-1.5 rounded-2xl text-xs bg-black/60 backdrop-blur-xl border border-white/10 hover:bg-black/80"
-          >
-            {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Share2 className="h-3.5 w-3.5" />}
-            <span className="hidden sm:inline">{copied ? "Copied" : "Share"}</span>
-          </Button>
-        </div>
-      </div>
-
-      <div className={`relative w-full h-full ${viewportMode === "mobile" ? "max-w-[420px] aspect-[9/16] my-auto" : ""}`}>
-        <ScrollWorldPlayer
-          scenes={project.scenes}
-          mode={viewportMode}
-          dampingFactor={project.settings?.dampingFactor || 0.18}
-          lingerEasePower={3.0}
-          showControls={true}
-          className="w-full h-full"
-        />
-      </div>
-    </div>
+  const sample = SAMPLE_WORLDS.find(
+    (p) => p.id === id || ("slug" in p && (p as { slug?: string }).slug === id)
   );
+  if (sample) return sample;
+
+  if (id === "sample" || id === "demo" || id === "default" || id === "samsung-s26-ultra") {
+    return SAMPLE_WORLDS[0] || null;
+  }
+
+  return null;
+}
+
+/**
+ * Dynamic OpenGraph / Twitter metadata generator (ADR-005)
+ */
+export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
+  const { id } = await params;
+  const project = await getProjectData(id);
+
+  if (!project) {
+    return {
+      title: "Experience Not Found — OrbitFlow Studio",
+      description: "The requested interactive spatial scroll project was not found.",
+    };
+  }
+
+  const firstScene = project.scenes[0];
+  const posterImage =
+    firstScene?.stillPosterUrl ||
+    firstScene?.stillUrl ||
+    "/generated/stills/samsung_s26_scene1_start.png";
+
+  return {
+    title: `${project.title} — OrbitFlow Studio 60 FPS Preview`,
+    description:
+      project.description ||
+      "Ultra-smooth 60 FPS hardware-accelerated video scroll world created with OrbitFlow Studio.",
+    openGraph: {
+      title: `${project.title} — OrbitFlow Studio Preview`,
+      description: project.description || "Continuous spatial scroll experience",
+      images: [
+        {
+          url: posterImage,
+          width: 1920,
+          height: 1080,
+          alt: project.title,
+        },
+      ],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: `${project.title} — OrbitFlow Studio Preview`,
+      description: project.description || "Continuous spatial scroll experience",
+      images: [posterImage],
+    },
+  };
+}
+
+/**
+ * React Server Component (RSC) for /preview/[id]
+ */
+export default async function PreviewPage({ params }: PageProps) {
+  const { id } = await params;
+  const project = await getProjectData(id);
+
+  if (!project) {
+    notFound();
+  }
+
+  return <PreviewClient project={project} />;
 }

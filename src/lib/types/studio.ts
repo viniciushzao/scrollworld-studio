@@ -44,6 +44,8 @@ export interface StudioProject {
   createdAt: string;
   updatedAt: string;
   status: "draft" | "generating" | "ready" | "error";
+  creationMode?: "prompt" | "custom-images";
+  uploadedImages?: string[];
   generationProgress?: number;
   generationStep?: string;
 }

@@ -1,60 +1,111 @@
 /**
- * ScrollWorld Studio Pipeline DAG & State Machine Orchestrator
- * Real execution engine coordinating Gemini 3.8 Flash, Nano Banana 2 Lite,
- * Monid ByteDance Seedance 2.0, and FFmpeg without simulations or mocks.
+ * ScrollWorld Studio Pipeline DAG & State Machine Orchestrator (ADR-004)
+ * Resumable State Machine with PostgreSQL Checkpoint Persistence.
+ * Coordinates: Gemini Stills -> Monid Seedance 2.0 -> Boundary Frame Extraction -> GOP Transcode -> R2 Storage
  */
 
-import { EventEmitter } from "events";
-import * as path from "path";
-import * as fs from "fs";
-import { ProjectRepository, JobRepository, DBProject } from "@/lib/db/repository";
+import {
+  ProjectRepository,
+  JobRepository,
+  CreditRepository,
+  SceneRepository,
+  DBProject,
+  DBScene,
+} from "@/lib/db/repository";
 import {
   PipelineStage,
   PipelineProgressEvent,
   GenerationJobPayload,
   UnitEconomicsSummary,
+  isCancellationError,
 } from "./types";
 import { GeminiApiClient } from "@/lib/ai/gemini";
 import { MonidApiClient } from "@/lib/ai/monid";
 import { BoundaryFrameExtractor } from "@/lib/ffmpeg/extractor";
 import { VideoTranscoder } from "@/lib/ffmpeg/encoder";
+import { isRedisAvailable } from "./redis";
+import { enqueueVideoPipelineJob, createVideoPipelineWorker } from "./bullmq";
+import { pipelineEvents, PipelineEventBroadcaster } from "./pipeline-events";
+import {
+  PipelineExecutionContext,
+  ExtractedBoundaryAsset,
+  executeStage1Stills,
+  executeStage2Dives,
+  executeStage3Boundaries,
+  executeStage4Connectors,
+  executeStage5Transcode,
+  executeStage6Complete,
+} from "./pipeline-stages";
 
-class VideoPipelineOrchestrator {
-  private emitter = new EventEmitter();
+export class VideoPipelineOrchestrator {
+  private events: PipelineEventBroadcaster;
+  private static readonly MAX_CONCURRENT_LOCAL_DAGS = 2;
+  private static activeLocalDags = 0;
+  private static localDagQueue: Array<() => Promise<void>> = [];
 
-  constructor() {
-    this.emitter.setMaxListeners(200);
+  private static enqueueLocalDAG(task: () => Promise<void>): void {
+    const runNext = () => {
+      if (VideoPipelineOrchestrator.activeLocalDags >= VideoPipelineOrchestrator.MAX_CONCURRENT_LOCAL_DAGS) {
+        return;
+      }
+      const nextTask = VideoPipelineOrchestrator.localDagQueue.shift();
+      if (!nextTask) return;
+
+      VideoPipelineOrchestrator.activeLocalDags++;
+      nextTask().finally(() => {
+        VideoPipelineOrchestrator.activeLocalDags--;
+        runNext();
+      });
+    };
+
+    if (VideoPipelineOrchestrator.localDagQueue.length >= 20) {
+      throw new Error("System under heavy load: in-process rendering queue is full. Please try again shortly.");
+    }
+
+    VideoPipelineOrchestrator.localDagQueue.push(task);
+    runNext();
   }
 
-  /**
-   * Subscribe to live telemetry events for a specific job
-   */
+  constructor(eventBroadcaster = pipelineEvents) {
+    this.events = eventBroadcaster;
+  }
+
+  public cancelJob(jobId: string): boolean {
+    return this.events.cancelJob(jobId);
+  }
+
+  public cancelAllActiveJobs(reason?: string): void {
+    this.events.cancelAllActive(reason);
+  }
+
   public subscribe(
     jobId: string,
     listener: (event: PipelineProgressEvent) => void
   ): () => void {
-    const eventName = `job:${jobId}`;
-    this.emitter.on(eventName, listener);
-    return () => {
-      this.emitter.off(eventName, listener);
-    };
+    return this.events.subscribe(jobId, listener);
   }
 
-  /**
-   * Calculates COGS unit economics based on scene count and quality mode
-   */
-  public calculateUnitEconomics(sceneCount: number, mode: "draft" | "production" = "production"): UnitEconomicsSummary {
-    const stillsCost = Number((sceneCount * 0.03).toFixed(2));
-    const divesCost = mode === "production"
+  public calculateUnitEconomics(
+    sceneCount: number,
+    mode: "draft" | "production" = "production",
+    creationMode: "prompt" | "custom-images" = "prompt"
+  ): UnitEconomicsSummary {
+    const isCustom = creationMode === "custom-images";
+    const stillsCost = isCustom ? 0.0 : Number((sceneCount * 0.03).toFixed(2));
+    const divesCost = isCustom
+      ? 0.0
+      : mode === "production"
       ? Number((sceneCount * 2.99).toFixed(2))
       : Number((sceneCount * 0.28).toFixed(2));
     const connectorsCount = Math.max(0, sceneCount - 1);
-    const connectorsCost = mode === "production"
-      ? Number((connectorsCount * 1.87).toFixed(2))
-      : Number((connectorsCount * 0.35).toFixed(2));
-    const transcodeCost = 0.20;
+    const connectorsCost = isCustom
+      ? Number((connectorsCount * 3.49).toFixed(2))
+      : mode === "production"
+      ? Number((connectorsCount * 3.49).toFixed(2))
+      : Number((connectorsCount * 0.49).toFixed(2));
+    const transcodeCost = isCustom ? 0.0 : Number((Math.max(1, connectorsCount) * 0.04).toFixed(2));
     const totalCost = Number((stillsCost + divesCost + connectorsCost + transcodeCost).toFixed(2));
-    const totalTokens = 1200 + sceneCount * 240;
+    const totalTokens = isCustom ? 0 : 1200 + sceneCount * 240;
 
     return {
       stillsCostUsd: stillsCost,
@@ -66,15 +117,17 @@ class VideoPipelineOrchestrator {
     };
   }
 
-  /**
-   * Starts real pipeline execution job for a project
-   */
   public async startPipeline(
     projectId: string,
     options?: {
       mode?: "draft" | "production";
       aspectRatio?: "16:9" | "9:16";
       forceRegenerate?: boolean;
+      creationMode?: "prompt" | "custom-images";
+      chargedUserId?: string;
+      chargedCostUsd?: number;
+      chargeReferenceId?: string;
+      previousStatus?: DBProject["status"];
     }
   ): Promise<{ jobId: string; projectId: string; status: string; stage: PipelineStage }> {
     const project = await ProjectRepository.findByIdOrSlug(projectId);
@@ -84,21 +137,58 @@ class VideoPipelineOrchestrator {
 
     const sceneCount = project.scenes?.length || 6;
     const job = await JobRepository.createJob(project.id, "FULL_PIPELINE", sceneCount);
-    
-    // Update project status to GENERATING
-    await ProjectRepository.update(project.id, { status: "GENERATING" as any });
+    const previousStatus: DBProject["status"] =
+      options?.previousStatus || (project.status === "GENERATING" ? "DRAFT" : project.status) || "DRAFT";
+
+    if (project.status !== "GENERATING") {
+      await ProjectRepository.update(project.id, { status: "GENERATING" }, undefined, { bypassOwnership: true });
+    }
 
     const payload: GenerationJobPayload = {
       jobId: job.id,
       projectId: project.id,
+      userId: project.userId || undefined,
+      chargedUserId: options?.chargedUserId,
+      chargedCostUsd: options?.chargedCostUsd,
+      chargeReferenceId: options?.chargeReferenceId,
+      previousStatus,
+      sceneCount,
       mode: options?.mode || "production",
       aspectRatio: options?.aspectRatio || "16:9",
+      forceRegenerate: options?.forceRegenerate ?? false,
+      creationMode:
+        options?.creationMode ||
+        project.creationMode ||
+        (project as { settings?: { creationMode?: "prompt" | "custom-images" } }).settings?.creationMode ||
+        "prompt",
     };
 
-    // Run DAG asynchronously in background
-    this.runDAG(payload, project).catch((err) => {
-      console.error(`[Orchestrator] DAG Execution failed for job ${job.id}:`, err);
-    });
+    try {
+      const redisAvailable = await isRedisAvailable();
+      if (redisAvailable) {
+        if (process.env.ENABLE_EMBEDDED_WORKER === "true") {
+          createVideoPipelineWorker();
+        }
+        await enqueueVideoPipelineJob(payload);
+      } else {
+        VideoPipelineOrchestrator.enqueueLocalDAG(async () => {
+          await this.runDAG(payload, project).catch((err) => {
+            console.error(`[Local DAG Runner Error]: ${err?.message || err}`);
+          });
+        });
+      }
+    } catch (enqueueErr) {
+      await JobRepository.updateProgress(job.id, {
+        stage: "FAILED",
+        progress: 0,
+        error: enqueueErr instanceof Error ? enqueueErr.message : String(enqueueErr),
+        status: "FAILED",
+      }).catch(() => {});
+      if (!options?.previousStatus) {
+        await ProjectRepository.releaseRenderLock(project.id, previousStatus).catch(() => {});
+      }
+      throw enqueueErr;
+    }
 
     return {
       jobId: job.id,
@@ -108,371 +198,203 @@ class VideoPipelineOrchestrator {
     };
   }
 
-  /**
-   * Emits a telemetry event and persists logs/state
-   */
-  private async emitProgress(
+  public async executeJob(
     payload: GenerationJobPayload,
-    event: Omit<PipelineProgressEvent, "jobId" | "projectId" | "timestamp">
-  ) {
-    const fullEvent: PipelineProgressEvent = {
-      ...event,
-      jobId: payload.jobId,
-      projectId: payload.projectId,
-      timestamp: Date.now(),
-    };
+    options?: { isFinalAttempt?: boolean; job?: { updateProgress?: (progress: number) => Promise<unknown> } }
+  ): Promise<void> {
+    const project = await ProjectRepository.findByIdOrSlug(payload.projectId);
+    if (!project) {
+      const errorMsg = `Project ${payload.projectId} not found for job ${payload.jobId}`;
+      const isFinalAttempt = options?.isFinalAttempt !== false;
+      console.error(`[VideoPipelineOrchestrator] ${errorMsg}`);
 
-    // Broadcast via EventEmitter for SSE
-    this.emitter.emit(`job:${payload.jobId}`, fullEvent);
+      if (isFinalAttempt) {
+        try {
+          await this.events.emitProgress(payload, {
+            stage: "FAILED",
+            stageTitle: "Generation Failed",
+            progress: 0,
+            totalTokensUsed: 0,
+            estimatedCostUsd: 0,
+            totalScenes: 0,
+            error: errorMsg,
+            message: errorMsg,
+          });
+        } catch {}
 
-    // Persist log and progress
-    await JobRepository.appendLog(
-      payload.jobId,
-      event.error ? "ERROR" : "INFO",
-      event.stage,
-      event.message,
-      { progress: event.progress, cost: event.estimatedCostUsd }
-    );
+        const targetUserId = payload.chargedUserId || payload.userId;
+        if (targetUserId && !targetUserId.startsWith("guest")) {
+          try {
+            const unitEconomics = this.calculateUnitEconomics(
+              payload.sceneCount || 6,
+              payload.mode,
+              payload.creationMode || "prompt"
+            );
+            const refundUsd = payload.chargedCostUsd ?? unitEconomics.totalCostUsd;
+            if (refundUsd > 0) {
+              const reason = `Compensating refund for missing project in job ${payload.jobId}`;
+              await CreditRepository.addCredits(
+                targetUserId,
+                refundUsd,
+                reason,
+                `refund_${payload.chargeReferenceId || payload.jobId}`
+              );
+            }
+          } catch (refundErr) {
+            console.error(`[VideoPipelineOrchestrator] Auto-refund failed for missing project:`, refundErr);
+          }
+        }
+      }
 
-    await JobRepository.updateProgress(payload.jobId, {
-      stage: event.stage,
-      progress: event.progress,
-      estimatedCostUsd: event.estimatedCostUsd,
-      totalTokensUsed: event.totalTokensUsed,
-      previewUrl: event.previewUrl,
-      activeSceneIndex: event.activeSceneIndex,
-      error: event.error,
-      status: event.stage === "COMPLETED" ? "COMPLETED" : event.stage === "FAILED" ? "FAILED" : "RUNNING",
-    });
+      throw new Error(errorMsg);
+    }
+    await this.runDAG(payload, project, options);
   }
 
-  /**
-   * The Master DAG State Machine Execution Loop (100% REAL)
-   */
-  private async runDAG(payload: GenerationJobPayload, initialProject: DBProject) {
-    const project = (await ProjectRepository.findByIdOrSlug(payload.projectId)) || initialProject;
-    const scenes = project.scenes || [];
-    const sceneCount = scenes.length || 6;
-
-    let currentCost = 0.0;
-    let currentTokens = 1200;
-
-    const geminiClient = new GeminiApiClient();
-    const monidClient = new MonidApiClient();
-    const boundaryExtractor = new BoundaryFrameExtractor();
-    const transcoder = new VideoTranscoder();
+  public async runDAG(
+    payload: GenerationJobPayload,
+    initialProject: DBProject,
+    options?: { isFinalAttempt?: boolean; job?: { updateProgress?: (progress: number) => Promise<unknown> } }
+  ): Promise<void> {
+    const signal = this.events.getAbortSignal(payload.jobId);
+    const initialCreationMode = payload.creationMode || initialProject.creationMode || "prompt";
+    let project = initialProject;
+    let sceneCount = initialProject.scenes?.length || payload.sceneCount || 6;
+    let totalCost = payload.chargedCostUsd ?? this.calculateUnitEconomics(sceneCount, payload.mode, initialCreationMode).totalCostUsd;
+    let ctx: PipelineExecutionContext = {
+      payload,
+      project,
+      scenes: initialProject.scenes || [],
+      sceneCount,
+      currentCost: 0.0,
+      billableCost: 0.0,
+      currentTokens: initialCreationMode === "custom-images" ? 0 : 1200,
+      events: this.events,
+      signal,
+      bullmqJob: options?.job,
+    };
 
     try {
-      // -------------------------------------------------------------
-      // STAGE 1: STILLS_GENERATING (0% -> 28%)
-      // -------------------------------------------------------------
-      await this.emitProgress(payload, {
-        stage: "STILLS_GENERATING",
-        stageTitle: "Nano Banana 2 Lite Stills",
-        progress: 5,
-        totalTokensUsed: currentTokens,
-        estimatedCostUsd: currentCost,
-        totalScenes: sceneCount,
-        message: `Synthesizing ${sceneCount} cinematic 2K stills via Nano Banana 2 Lite (gemini-3.1-flash-lite-image)...`,
-      });
+      project = (await ProjectRepository.findByIdOrSlug(payload.projectId)) || initialProject;
+      const scenes: DBScene[] = project.scenes || [];
+      sceneCount = scenes.length || 6;
 
-      const stillRequests = scenes.map((s, idx) => ({
-        id: s.id || `scene-${idx}`,
-        index: idx,
-        prompt: s.prompt || `${s.title}: ${s.description}`,
-        stylePreset: (project.artStyle as any) || "hyper-realistic",
-      }));
+      const settingsObj = (project as { settings?: { creationMode?: "prompt" | "custom-images" } }).settings;
+      const creationMode = payload.creationMode || project.creationMode || settingsObj?.creationMode || "prompt";
+      const economics = this.calculateUnitEconomics(sceneCount, payload.mode, creationMode);
+      totalCost = payload.chargedCostUsd ?? economics.totalCostUsd;
 
-      const generatedStills = await geminiClient.generateBatchStills(stillRequests, {
-        aspectRatio: payload.aspectRatio === "9:16" ? "9:16" : "16:9",
-        onProgress: async (done, total, latest) => {
-          const progressVal = Math.round(5 + (done / total) * 23);
-          currentCost = Number((currentCost + 0.03).toFixed(2));
-          currentTokens += 180;
+      ctx = {
+        payload,
+        project,
+        scenes,
+        sceneCount,
+        currentCost: 0.0,
+        billableCost: 0.0,
+        currentTokens: creationMode === "custom-images" ? 0 : 1200,
+        events: this.events,
+        signal,
+        bullmqJob: options?.job,
+      };
 
-          const updatedScene = scenes[latest.index];
-          if (updatedScene) {
-            updatedScene.stillPosterUrl = latest.still.url;
-          }
+      const geminiClient = new GeminiApiClient();
+      const monidClient = new MonidApiClient();
+      const boundaryExtractor = new BoundaryFrameExtractor();
+      const transcoder = new VideoTranscoder();
 
-          await this.emitProgress(payload, {
-            stage: "STILLS_GENERATING",
-            stageTitle: "Nano Banana 2 Lite Stills",
-            progress: progressVal,
-            totalTokensUsed: currentTokens,
-            estimatedCostUsd: currentCost,
-            activeSceneIndex: latest.index,
-            totalScenes: sceneCount,
-            message: `[Nano Banana 2 Lite] 2K master still generated for Scene ${done}/${total}: "${updatedScene?.title || `Scene ${done}`}"`,
-            previewUrl: latest.still.url,
-            sceneUpdated: updatedScene ? {
-              id: updatedScene.id,
-              order: updatedScene.order,
-              title: updatedScene.title,
-              stillPosterUrl: latest.still.url,
-              status: "GENERATING",
-            } : undefined,
-          });
-        },
-      });
-
-      // Save generated still URLs into project in DB
-      await ProjectRepository.update(project.id, {
-        scenes: scenes as any,
-      });
-
-      // -------------------------------------------------------------
-      // STAGE 2: STILLS_READY (28% -> 32%)
-      // -------------------------------------------------------------
-      await this.emitProgress(payload, {
-        stage: "STILLS_READY",
-        stageTitle: "Stills Cohesion Verified",
-        progress: 30,
-        totalTokensUsed: currentTokens,
-        estimatedCostUsd: currentCost,
-        totalScenes: sceneCount,
-        message: "All 2K stills generated and verified for color harmonies and composition depth.",
-      });
-
-      // -------------------------------------------------------------
-      // STAGE 3: DIVES_GENERATING (32% -> 60%)
-      // -------------------------------------------------------------
-      const diveCostUnit = payload.mode === "production" ? 2.99 : 0.28;
       const diveVideos: string[] = [];
+      const boundaryAssets: ExtractedBoundaryAsset[] = [];
 
-      for (let i = 0; i < sceneCount; i++) {
-        const scene = scenes[i];
-        const stillResult = generatedStills[i];
-        const stillUrl = stillResult?.still.url || scene.stillPosterUrl;
+      // Stage 1: Stills
+      await executeStage1Stills(ctx, geminiClient);
+      if (options?.job?.updateProgress) await options.job.updateProgress(25).catch(() => {});
 
-        await this.emitProgress(payload, {
-          stage: "DIVES_GENERATING",
-          stageTitle: "Monid Seedance 2.0 Dive Generation",
-          progress: Math.round(32 + (i / sceneCount) * 28),
-          totalTokensUsed: currentTokens,
-          estimatedCostUsd: currentCost,
-          activeSceneIndex: i,
-          totalScenes: sceneCount,
-          message: `[Monid Seedance 2.0] Submitting camera dive task for Scene ${i + 1}/${sceneCount}...`,
-          previewUrl: stillUrl || undefined,
-        });
+      // Stage 2: Dives
+      await executeStage2Dives(ctx, monidClient, diveVideos);
+      if (options?.job?.updateProgress) await options.job.updateProgress(50).catch(() => {});
 
-        // Prompt with motion handoff contract
-        const handoffPrompt = `${scene.prompt || scene.title}. Single continuous cinematic camera move, no cuts. Settle into a slow, steady forward drift in the last second. Hyper-detailed, 60fps motion.`;
+      // Stage 3: Boundary Frame Extraction + R2 Upload
+      await executeStage3Boundaries(ctx, boundaryExtractor, diveVideos, boundaryAssets);
+      if (options?.job?.updateProgress) await options.job.updateProgress(70).catch(() => {});
 
-        const task = await monidClient.submitVideoTask({
-          prompt: handoffPrompt,
-          startImageUrl: stillUrl || "",
-          aspectRatio: payload.aspectRatio || "16:9",
-          quality: payload.mode === "production" ? "1080p" : "720p",
-          durationSeconds: scene.duration || 5,
-        });
+      // Stage 4: Connectors Synthesis
+      await executeStage4Connectors(ctx, monidClient, boundaryAssets);
+      if (options?.job?.updateProgress) await options.job.updateProgress(85).catch(() => {});
 
-        const completedTask = await monidClient.pollTaskStatus(task.taskId, async (percent) => {
-          await this.emitProgress(payload, {
-            stage: "DIVES_GENERATING",
-            stageTitle: "Monid Seedance 2.0 Dive Generation",
-            progress: Math.round(32 + ((i + percent / 100) / sceneCount) * 28),
-            totalTokensUsed: currentTokens,
-            estimatedCostUsd: currentCost,
-            activeSceneIndex: i,
-            totalScenes: sceneCount,
-            message: `[Monid Seedance 2.0] Rendering Scene ${i + 1} (${percent}% complete)...`,
-            previewUrl: stillUrl || undefined,
-          });
-        });
+      // Stage 5: FFmpeg GOP 8 Transcoding + R2 Upload & Local Temp Cleanup
+      await executeStage5Transcode(ctx, transcoder);
+      if (options?.job?.updateProgress) await options.job.updateProgress(95).catch(() => {});
 
-        currentCost = Number((currentCost + (completedTask.costUsd || diveCostUnit)).toFixed(2));
-        scene.videoDesktopUrl = completedTask.videoUrl || "";
-        diveVideos.push(completedTask.videoUrl || "");
+      // Stage 6: Completion
+      await executeStage6Complete(ctx);
+      if (options?.job?.updateProgress) await options.job.updateProgress(100).catch(() => {});
+    } catch (err: unknown) {
+      console.error(`[Master Pipeline Orchestrator] Execution failure on job ${payload.jobId}:`, err);
+      const errorMessage = err instanceof Error ? err.message : String(err);
+      const isAborted = isCancellationError(err, signal);
+      const isFinalAttempt = options?.isFinalAttempt !== false;
 
-        await this.emitProgress(payload, {
-          stage: "DIVES_GENERATING",
-          stageTitle: "Monid Seedance 2.0 Dive Generation",
-          progress: Math.round(32 + ((i + 1) / sceneCount) * 28),
-          totalTokensUsed: currentTokens,
-          estimatedCostUsd: currentCost,
-          activeSceneIndex: i,
-          totalScenes: sceneCount,
-          message: `[Monid Seedance 2.0] Scene ${i + 1} video dive completed!`,
-          previewUrl: completedTask.videoUrl,
-          sceneUpdated: {
-            id: scene.id,
-            order: scene.order,
-            title: scene.title,
-            videoDesktopUrl: completedTask.videoUrl,
-            status: "GENERATING",
-          },
-        });
+      if (!isAborted && !isFinalAttempt) {
+        console.warn(`[Master Pipeline Orchestrator] Attempt failed for job ${payload.jobId}; preserving GENERATING lock for retry.`);
+        throw err;
       }
 
-      // Update project scenes in DB
-      await ProjectRepository.update(project.id, {
-        scenes: scenes as any,
-      });
-
-      // -------------------------------------------------------------
-      // STAGE 4: BOUNDARIES_EXTRACTING (60% -> 72%)
-      // -------------------------------------------------------------
-      await this.emitProgress(payload, {
-        stage: "BOUNDARIES_EXTRACTING",
-        stageTitle: "FFmpeg Boundary Frame Extraction",
-        progress: 62,
-        totalTokensUsed: currentTokens,
-        estimatedCostUsd: currentCost,
-        totalScenes: sceneCount,
-        message: "Extracting start (-ss 0) and terminal boundary frames (-sseof -0.15) with local FFmpeg...",
-      });
-
-      const extractedBoundaries = [];
-      for (let i = 0; i < diveVideos.length; i++) {
-        const videoLocalOrUrl = path.join(process.cwd(), "public", diveVideos[i]);
-        const boundary = await boundaryExtractor.extractBoundaryFrames(
-          fs.existsSync(videoLocalOrUrl) ? videoLocalOrUrl : diveVideos[i],
-          i
-        );
-        extractedBoundaries.push(boundary);
-
-        await this.emitProgress(payload, {
-          stage: "BOUNDARIES_EXTRACTING",
-          stageTitle: "FFmpeg Boundary Frame Extraction",
-          progress: Math.round(62 + ((i + 1) / diveVideos.length) * 10),
-          totalTokensUsed: currentTokens,
-          estimatedCostUsd: currentCost,
-          activeSceneIndex: i,
+      if (isAborted) {
+        const restoredStatus: DBProject["status"] =
+          payload.previousStatus && payload.previousStatus !== "GENERATING"
+            ? payload.previousStatus
+            : "DRAFT";
+        await ProjectRepository.releaseRenderLock(project.id, restoredStatus).catch(() => {});
+        await this.events.emitProgress(payload, {
+          stage: "CANCELLED",
+          stageTitle: "Generation Cancelled",
+          progress: 0,
+          totalTokensUsed: ctx.currentTokens,
+          estimatedCostUsd: ctx.currentCost,
           totalScenes: sceneCount,
-          message: `Extracted boundary frames for Scene ${i + 1}.`,
-        });
+          error: "Job cancelled by user",
+          message: "Pipeline cancelled by user",
+        }).catch(() => {});
+      } else {
+        await ProjectRepository.releaseRenderLock(project.id, "FAILED").catch(() => {});
+        await this.events.emitProgress(payload, {
+          stage: "FAILED",
+          stageTitle: "Generation Failed",
+          progress: 0,
+          totalTokensUsed: ctx.currentTokens,
+          estimatedCostUsd: ctx.currentCost,
+          totalScenes: sceneCount,
+          error: errorMessage,
+          message: `Pipeline failed: ${errorMessage}`,
+        }).catch(() => {});
       }
 
-      // -------------------------------------------------------------
-      // STAGE 5: CONNECTORS_GENERATING (72% -> 86%)
-      // -------------------------------------------------------------
-      const connectorCount = Math.max(0, sceneCount - 1);
-      const isArchB = project.cameraMotion !== "continuous-walkthrough";
+      // Automatic refund: full totalCost on terminal failure, unspent balance on user cancel
+      const targetUserId = payload.chargedUserId || payload.userId || project.userId;
+      if ((isAborted || isFinalAttempt) && targetUserId && !targetUserId.startsWith("guest")) {
+        const unspentRefund = Math.max(0, Number((totalCost - ctx.billableCost).toFixed(2)));
+        const finalRefund = isAborted ? unspentRefund : totalCost;
+        if (finalRefund > 0) {
+          const reason = isAborted
+            ? `Refund for cancelled job ${payload.jobId}`
+            : `Refund for failed render job ${payload.jobId}`;
 
-      if (isArchB && connectorCount > 0) {
-        for (let i = 0; i < connectorCount; i++) {
-          const fromBoundary = extractedBoundaries[i];
-          const toBoundary = extractedBoundaries[i + 1];
-
-          await this.emitProgress(payload, {
-            stage: "CONNECTORS_GENERATING",
-            stageTitle: "Monid Seedance 2.0 Connectors",
-            progress: Math.round(72 + (i / connectorCount) * 14),
-            totalTokensUsed: currentTokens,
-            estimatedCostUsd: currentCost,
-            activeSceneIndex: i,
-            totalScenes: sceneCount,
-            message: `[Monid Seedance 2.0] Synthesizing seamless connector clip ${i + 1} -> ${i + 2}...`,
-          });
-
-          // Upload extracted boundary frames to public frames folder
-          const startFrameUpload = await monidClient.uploadToSfsWorkspace(
-            fromBoundary.lastFrameBuffer,
-            `boundary_last_${payload.jobId}_${i}.png`
-          );
-          const endFrameUpload = await monidClient.uploadToSfsWorkspace(
-            toBoundary.firstFrameBuffer,
-            `boundary_first_${payload.jobId}_${i + 1}.png`
-          );
-
-          const connPrompt = `Seamless cinematic camera transition from Scene ${i + 1} to Scene ${i + 2}. Glide forward continuously, smooth match cut, 60fps.`;
-
-          const task = await monidClient.submitVideoTask({
-            prompt: connPrompt,
-            startImageUrl: startFrameUpload.publicUrl,
-            endImageUrl: endFrameUpload.publicUrl,
-            aspectRatio: payload.aspectRatio || "16:9",
-            quality: payload.mode === "production" ? "1080p" : "720p",
-            durationSeconds: 4,
-          });
-
-          const completedTask = await monidClient.pollTaskStatus(task.taskId);
-          currentCost = Number((currentCost + (completedTask.costUsd || 1.87)).toFixed(2));
-        }
-      }
-
-      // -------------------------------------------------------------
-      // STAGE 6: TRANSCODING (86% -> 96%)
-      // -------------------------------------------------------------
-      await this.emitProgress(payload, {
-        stage: "TRANSCODING",
-        stageTitle: "FFmpeg GOP 8 / GOP 4 Transcoding",
-        progress: 88,
-        totalTokensUsed: currentTokens,
-        estimatedCostUsd: currentCost,
-        totalScenes: sceneCount,
-        message: "Transcoding videos to seekable GOP 8 H.264 streams with unsharp filters...",
-      });
-
-      for (let i = 0; i < scenes.length; i++) {
-        const scene = scenes[i];
-        if (scene.videoDesktopUrl) {
-          const rawVideoPath = path.join(process.cwd(), "public", scene.videoDesktopUrl);
-          if (fs.existsSync(rawVideoPath)) {
-            const transcoded = await transcoder.transcodeVideo(rawVideoPath, "desktop");
-            // Move/assign transcoded file
-            const destName = `transcoded_desktop_${payload.jobId}_${i}.mp4`;
-            const destPath = path.join(process.cwd(), "public", "generated", "videos", destName);
-            if (fs.existsSync(transcoded.outputPath)) {
-              fs.copyFileSync(transcoded.outputPath, destPath);
-              scene.videoDesktopUrl = `/generated/videos/${destName}`;
-            }
+          try {
+            await CreditRepository.addCredits(
+              targetUserId,
+              finalRefund,
+              reason,
+              `refund_${payload.chargeReferenceId || payload.jobId}`
+            );
+          } catch (refundErr) {
+            console.error(`[Master Pipeline Orchestrator] Compensating credit refund failed for user ${targetUserId}:`, refundErr);
           }
         }
-
-        await this.emitProgress(payload, {
-          stage: "TRANSCODING",
-          stageTitle: "FFmpeg GOP 8 / GOP 4 Transcoding",
-          progress: Math.round(88 + ((i + 1) / scenes.length) * 8),
-          totalTokensUsed: currentTokens,
-          estimatedCostUsd: currentCost,
-          activeSceneIndex: i,
-          totalScenes: sceneCount,
-          message: `Transcoded GOP 8 master stream for Scene ${i + 1}.`,
-        });
       }
 
-      // -------------------------------------------------------------
-      // STAGE 7: COMPLETED (100%)
-      // -------------------------------------------------------------
-      await ProjectRepository.update(project.id, {
-        status: "READY" as any,
-        scenes: scenes as any,
-      });
-
-      await this.emitProgress(payload, {
-        stage: "COMPLETED",
-        stageTitle: "Spatial World Ready",
-        progress: 100,
-        totalTokensUsed: currentTokens,
-        estimatedCostUsd: currentCost,
-        totalScenes: sceneCount,
-        message: "Spatial World Generation Completed Successfully! Ready for interactive 60 FPS scrubbing.",
-        previewUrl: scenes[0]?.videoDesktopUrl || scenes[0]?.stillPosterUrl || undefined,
-      });
-
-    } catch (err: any) {
-      console.error(`[Master Pipeline Orchestrator] Execution Error:`, err);
-      const errorMessage = err?.message || String(err);
-
-      await ProjectRepository.update(project.id, {
-        status: "FAILED" as any,
-      });
-
-      await this.emitProgress(payload, {
-        stage: "FAILED",
-        stageTitle: "Generation Failed",
-        progress: 0,
-        totalTokensUsed: currentTokens,
-        estimatedCostUsd: currentCost,
-        totalScenes: sceneCount,
-        error: errorMessage,
-        message: `Pipeline halted with error: ${errorMessage}`,
-      });
-
-      throw err;
+      throw isAborted ? new Error("Job cancelled by user") : err;
+    } finally {
+      this.events.removeAbortController(payload.jobId);
     }
   }
 }
@@ -487,3 +409,6 @@ export const orchestrator =
 if (process.env.NODE_ENV !== "production") {
   globalForOrchestrator.orchestrator = orchestrator;
 }
+
+export { pipelineEvents } from "./pipeline-events";
+export * from "./pipeline-stages";
