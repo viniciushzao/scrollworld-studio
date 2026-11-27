@@ -1,3 +1,4 @@
+import { NextRequest } from "next/server";
 import { POST as loginHandler } from "@/app/api/auth/login/route";
 import { POST as logoutHandler } from "@/app/api/auth/logout/route";
 import { POST as registerHandler } from "@/app/api/auth/register/route";
@@ -212,7 +213,7 @@ async function testVector6BrokenSessionInvalidation(): Promise<VectorSummary> {
   const tokenB = await createAuthToken({ id: actor.id, email: actor.email, name: actor.name, role: actor.role, status: actor.status });
 
   // 6.1 Logout clears cookies on Session A
-  const logoutRes = await logoutHandler();
+  const logoutRes = await logoutHandler(new NextRequest("http://localhost:3000/api/auth/logout", { method: "POST" }));
   const setCookie = logoutRes.headers.get("set-cookie") || "";
   const clearedCookie = logoutRes.status === 200 && setCookie.includes("authjs.session-token=;") && setCookie.includes("Max-Age=0");
 

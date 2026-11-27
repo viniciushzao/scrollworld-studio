@@ -439,6 +439,8 @@ async function runLoginTestSuite() {
   );
 
   // Unconfigured OAuth redirect behavior
+  delete process.env.GOOGLE_CLIENT_ID;
+  delete process.env.GOOGLE_CLIENT_SECRET;
   const unconfiguredOAuthReq = new NextRequest("http://localhost:3000/api/auth/oauth/google", {
     method: "GET",
   });
@@ -503,6 +505,8 @@ async function runLoginTestSuite() {
   );
 
   // 3.13 GitHub OAuth Routes
+  delete process.env.GITHUB_CLIENT_ID;
+  delete process.env.GITHUB_CLIENT_SECRET;
   const unconfiguredGithubReq = new NextRequest("http://localhost:3000/api/auth/oauth/github", {
     method: "GET",
   });
@@ -649,7 +653,7 @@ async function runLoginTestSuite() {
   // -------------------------------------------------------------
   console.log("\n[6] Testing /api/auth/logout Endpoint...");
 
-  const logoutRes = await logoutHandler();
+  const logoutRes = await logoutHandler(new NextRequest("http://localhost:3000/api/auth/logout", { method: "POST" }));
   const logoutData = await logoutRes.json();
   assert(
     logoutRes.status === 200 && logoutData.success === true,

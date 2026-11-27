@@ -26,7 +26,7 @@ async function revokeRequestToken(request?: Request | NextRequest): Promise<void
   }
 }
 
-export async function POST(request?: NextRequest) {
+export async function POST(request: NextRequest) {
   await revokeRequestToken(request);
 
   const response = NextResponse.json({
