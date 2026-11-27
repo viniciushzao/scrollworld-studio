@@ -16,7 +16,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       POSTGRES_DB: ${POSTGRES_DB:-scrollworld}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -37,7 +37,7 @@ services:
     restart: unless-stopped
     command: redis-server --appendonly yes --save 60 1 --loglevel notice
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -56,19 +56,27 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-https://orbitflow.space}
+        NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY:-}
+        NEXT_PUBLIC_POSTHOG_KEY: ${NEXT_PUBLIC_POSTHOG_KEY:-}
+        NEXT_PUBLIC_POSTHOG_HOST: ${NEXT_PUBLIC_POSTHOG_HOST:-https://us.i.posthog.com}
     container_name: scrollworld-web
     restart: unless-stopped
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - uploads_data:/app/public/uploads
     environment:
       NODE_ENV: production
       PORT: 3000
       HOSTNAME: "0.0.0.0"
       DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-scrollworld}?schema=public
+      DIRECT_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-scrollworld}?schema=public
       REDIS_URL: redis://redis:6379
-      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3000}
-      APP_URL: ${APP_URL:-http://localhost:3000}
-      NEXTAUTH_URL: ${NEXTAUTH_URL:-http://localhost:3000}
+      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-https://orbitflow.space}
+      APP_URL: ${APP_URL:-https://orbitflow.space}
+      NEXTAUTH_URL: ${NEXTAUTH_URL:-https://orbitflow.space}
       AUTH_SECRET: ${AUTH_SECRET}
       INTERNAL_API_SECRET: ${INTERNAL_API_SECRET:-}
       ADMIN_EMAILS: ${ADMIN_EMAILS:-}
@@ -79,13 +87,36 @@ services:
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      STRIPE_PRICE_STARTER_10: ${STRIPE_PRICE_STARTER_10:-}
+      STRIPE_PRICE_STARTER_25: ${STRIPE_PRICE_STARTER_25:-}
+      STRIPE_PRICE_STARTER_50: ${STRIPE_PRICE_STARTER_50:-}
+      STRIPE_PRICE_PRO_MONTHLY: ${STRIPE_PRICE_PRO_MONTHLY:-}
+      STRIPE_PRICE_PRO_YEARLY: ${STRIPE_PRICE_PRO_YEARLY:-}
+      STRIPE_PRICE_TEAM_MONTHLY: ${STRIPE_PRICE_TEAM_MONTHLY:-}
+      STRIPE_PRICE_TEAM_YEARLY: ${STRIPE_PRICE_TEAM_YEARLY:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.8-flash}
+      IMAGE_MODEL: ${IMAGE_MODEL:-gemini-3.1-flash-lite-image}
       MONID_API_KEY: ${MONID_API_KEY:-}
+      MONID_API_URL: ${MONID_API_URL:-https://api.monid.com/v1}
+      MONID_API_BASE_URL: ${MONID_API_BASE_URL:-https://api.monid.com/v1}
       R2_ACCOUNT_ID: ${R2_ACCOUNT_ID:-}
       R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
       R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
       R2_BUCKET_NAME: ${R2_BUCKET_NAME:-scrollworld-media}
+      R2_PUBLIC_URL: ${R2_PUBLIC_URL:-https://media.scrollworld.app}
       R2_PUBLIC_DOMAIN: ${R2_PUBLIC_DOMAIN:-}
+      BREVO_API_KEY: ${BREVO_API_KEY:-}
+      BREVO_SENDER_NAME: ${BREVO_SENDER_NAME:-OrbitFlow Studio}
+      BREVO_SENDER_EMAIL: ${BREVO_SENDER_EMAIL:-nao-responda@scrollworld.studio}
+      BREVO_WEBHOOK_SECRET: ${BREVO_WEBHOOK_SECRET:-}
+      OTP_SECRET: ${OTP_SECRET:-}
+      OTP_TTL_MINUTES: ${OTP_TTL_MINUTES:-15}
+      OTP_MAX_ATTEMPTS: ${OTP_MAX_ATTEMPTS:-5}
+      OTP_RESEND_COOLDOWN_SECONDS: ${OTP_RESEND_COOLDOWN_SECONDS:-60}
+      NEXT_PUBLIC_POSTHOG_KEY: ${NEXT_PUBLIC_POSTHOG_KEY:-}
+      NEXT_PUBLIC_POSTHOG_HOST: ${NEXT_PUBLIC_POSTHOG_HOST:-https://us.i.posthog.com}
+      NEXT_PUBLIC_MIXPANEL_TOKEN: ${NEXT_PUBLIC_MIXPANEL_TOKEN:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -103,20 +134,29 @@ services:
       dockerfile: Dockerfile.worker
     container_name: scrollworld-worker
     restart: unless-stopped
+    volumes:
+      - uploads_data:/app/public/uploads
     environment:
       NODE_ENV: production
       DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-scrollworld}?schema=public
+      DIRECT_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-scrollworld}?schema=public
       REDIS_URL: redis://redis:6379
       AUTH_SECRET: ${AUTH_SECRET}
       INTERNAL_API_SECRET: ${INTERNAL_API_SECRET:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.8-flash}
+      IMAGE_MODEL: ${IMAGE_MODEL:-gemini-3.1-flash-lite-image}
       MONID_API_KEY: ${MONID_API_KEY:-}
+      MONID_API_URL: ${MONID_API_URL:-https://api.monid.com/v1}
+      MONID_API_BASE_URL: ${MONID_API_BASE_URL:-https://api.monid.com/v1}
       R2_ACCOUNT_ID: ${R2_ACCOUNT_ID:-}
       R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
       R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
       R2_BUCKET_NAME: ${R2_BUCKET_NAME:-scrollworld-media}
+      R2_PUBLIC_URL: ${R2_PUBLIC_URL:-https://media.scrollworld.app}
       R2_PUBLIC_DOMAIN: ${R2_PUBLIC_DOMAIN:-}
-      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
+      OTP_SECRET: ${OTP_SECRET:-}
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-1}
     depends_on:
       postgres:
         condition: service_healthy
@@ -125,10 +165,39 @@ services:
     networks:
       - scrollworld_net
 
+  # ==========================================
+  # 5. Reverse Proxy & Automatic HTTPS (Caddy)
+  # ==========================================
+  caddy:
+    image: caddy:2-alpine
+    container_name: orbitflow-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-orbitflow.space}
+      ACME_EMAIL: ${ACME_EMAIL:-admin@orbitflow.studio}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - web
+    networks:
+      - scrollworld_net
+
 volumes:
   postgres_data:
     driver: local
   redis_data:
+    driver: local
+  uploads_data:
+    driver: local
+  caddy_data:
+    driver: local
+  caddy_config:
     driver: local
 
 networks:

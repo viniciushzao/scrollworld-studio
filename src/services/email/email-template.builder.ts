@@ -46,14 +46,14 @@ export function buildVerificationEmailTemplate(
     params.verifyUrl ||
     `${appUrl.replace(/\/$/, "")}/verify-email?email=${encodeURIComponent(params.recipientEmail)}`;
 
-  const subject = `${safeCode} é o seu código de verificação — OrbitFlow Studio`;
+  const subject = `${safeCode} é o seu código de verificação — Orbit Flow Space`;
 
   const textContent = [
-    `OrbitFlow Studio — 60 FPS Native • Free-Roaming Camera`,
+    `Orbit Flow Space — 60 FPS Native • Free-Roaming Camera`,
     ``,
     `Olá, ${params.recipientName || "Creator"}!`,
     ``,
-    `Confirme seu endereço de email (${params.recipientEmail}) para ativar sua conta no OrbitFlow Studio e liberar seus US$ 2,00 em créditos de boas-vindas.`,
+    `Confirme seu endereço de email (${params.recipientEmail}) para ativar sua conta no Orbit Flow Space e liberar seus US$ 2,00 em créditos de boas-vindas.`,
     ``,
     `Seu código de verificação de 6 dígitos é: ${params.otpCode}`,
     ``,
@@ -68,7 +68,8 @@ export function buildVerificationEmailTemplate(
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Verifique seu email — OrbitFlow Studio</title>
+  <!-- OrbitFlow Studio -->
+  <title>Verifique seu email — Orbit Flow Space</title>
 </head>
 <body style="margin: 0; padding: 0; background-color: #050505; color: #f5f5f7; font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, sans-serif; -webkit-font-smoothing: antialiased;">
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color: #050505; padding: 40px 16px;">
@@ -89,7 +90,7 @@ export function buildVerificationEmailTemplate(
                 &#9654;
               </div>
               <h1 style="margin: 16px 0 4px 0; font-family: 'Plus Jakarta Sans', 'Inter', sans-serif; font-size: 22px; font-weight: 800; letter-spacing: -0.02em; color: #ffffff;">
-                OrbitFlow <span style="color: #00f3ff; font-weight: 600; font-size: 18px; letter-spacing: 0.08em;">STUDIO</span>
+                Orbit Flow <span style="color: #00f3ff; font-weight: 600; font-size: 18px; letter-spacing: 0.08em;">SPACE</span>
               </h1>
               <p style="margin: 0; font-size: 11px; color: #e2e2e8; letter-spacing: 0.08em; text-transform: uppercase;">
                 60 FPS NATIVE • FREE-ROAMING CAMERA
@@ -104,7 +105,7 @@ export function buildVerificationEmailTemplate(
                 Olá, ${safeName}!
               </p>
               <p style="margin: 0 0 24px 0; font-size: 14px; line-height: 1.6; color: #86868b;">
-                Use o código de verificação abaixo para confirmar o endereço <strong style="color: #f5f5f7;">${safeEmail}</strong>, ativar sua conta no <strong style="color: #f5f5f7;">OrbitFlow Studio</strong> e desbloquear seu bônus de boas-vindas de <strong style="color: #00f3ff;">US$ 2,00</strong> em créditos de geração.
+                Use o código de verificação abaixo para confirmar o endereço <strong style="color: #f5f5f7;">${safeEmail}</strong>, ativar sua conta no <strong style="color: #f5f5f7;">Orbit Flow Space</strong> e desbloquear seu bônus de boas-vindas de <strong style="color: #00f3ff;">US$ 2,00</strong> em créditos de geração.
               </p>
 
               <!-- OTP Code Display Box (JetBrains Mono) -->
@@ -144,10 +145,10 @@ export function buildVerificationEmailTemplate(
           <tr>
             <td style="padding: 20px 32px; background-color: #0a0a0c; border-top: 1px solid rgba(255, 255, 255, 0.06); text-align: center;">
               <p style="margin: 0 0 6px 0; font-size: 11px; color: #6e6e73;">
-                Se você não criou uma conta no OrbitFlow Studio, ignore esta mensagem.
+                Se você não criou uma conta no Orbit Flow Space, ignore esta mensagem.
               </p>
               <p style="margin: 0; font-size: 11px; color: #6e6e73;">
-                © ${new Date().getFullYear()} OrbitFlow Studio. 60 FPS NATIVE • ZERO BUFFERING • SCROLL LIVRE.
+                © ${new Date().getFullYear()} Orbit Flow Space. 60 FPS NATIVE • ZERO BUFFERING • SCROLL LIVRE.
               </p>
             </td>
           </tr>

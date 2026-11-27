@@ -145,7 +145,7 @@ export class MonidApiClient {
       headers: {
         Authorization: `Bearer ${this.apiKey}`,
         "Content-Type": "application/json",
-        "User-Agent": "ScrollWorld-Studio/1.0",
+        "User-Agent": "OrbitFlow-Space/1.0",
         ...extraHeaders,
       },
       body: JSON.stringify(payload),

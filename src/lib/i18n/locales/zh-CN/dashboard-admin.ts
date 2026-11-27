@@ -116,7 +116,7 @@ export const zhCNDashboardAdmin: DashboardAdminTranslations = {
       apiError: "API 响应异常",
       connectionError: "连接商业系统 API 失败",
       decisionError: "记录审批决定失败",
-      badge: "商业自治系统 • OrbitFlow Studio",
+      badge: "商业自治系统 • Orbit Flow Space",
       title: "商业自治管理面板",
       subtitle: "实时监控 5 个自治智能体、7 项官方核心商业指标及人工审批队列。",
       backToAdmin: "管理后台",

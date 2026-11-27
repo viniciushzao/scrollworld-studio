@@ -177,7 +177,7 @@ export class EmailVerificationService {
 
     const messageId =
       dispatchResult.messageId ||
-      `<brevo_${crypto.randomBytes(8).toString("hex")}@scrollworld.studio>`;
+      `<brevo_${crypto.randomBytes(8).toString("hex")}@orbitflow.space>`;
 
     const deliveryLog: EmailDeliveryLog = {
       id: `edl_${crypto.randomBytes(8).toString("hex")}`,
@@ -222,6 +222,22 @@ export class EmailVerificationService {
     const normalizedEmail = params.email.toLowerCase().trim();
     const existingUser = await UserRepository.findByEmail(normalizedEmail);
     const existingOtp = await this.getLatestOtpRecord(normalizedEmail);
+    const expiresInSeconds = getOtpTtlMinutes() * 60;
+    const resendCooldownSeconds = getResendCooldownSeconds();
+
+    // Anti-enumeration (V1.3): silently no-op for unknown, active, or blocked accounts without burning Brevo quota
+    if (
+      (!existingUser && !existingOtp) ||
+      existingUser?.status === "ATIVO" ||
+      existingUser?.status === "BLOQUEADO"
+    ) {
+      return {
+        success: true,
+        expiresInSeconds,
+        resendCooldownSeconds,
+        code: "OTP_ISSUED",
+      };
+    }
 
     const userId =
       params.userId ||

@@ -241,7 +241,7 @@ export function OrbitFlowLogo({
               metrics.brandText
             )}
           >
-            OrbitFlow
+            Orbit Flow
           </span>
           {variant === "horizontal" ? (
             <span
@@ -250,7 +250,7 @@ export function OrbitFlowLogo({
                 metrics.studioBadge
               )}
             >
-              STUDIO
+              SPACE
             </span>
           ) : (
             <span
@@ -261,7 +261,7 @@ export function OrbitFlowLogo({
                 metrics.studioBadge
               )}
             >
-              STUDIO
+              SPACE
             </span>
           )}
         </div>

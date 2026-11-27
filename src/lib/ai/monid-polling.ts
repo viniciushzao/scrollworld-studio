@@ -201,7 +201,7 @@ export async function pollMonidTask(
           headers: {
             Authorization: `Bearer ${ctx.apiKey}`,
             "X-Monid-Client": "cli",
-            "User-Agent": "ScrollWorld-Studio/1.0",
+            "User-Agent": "OrbitFlow-Space/1.0",
           },
           signal: reqTimeout.signal,
         });
@@ -211,7 +211,7 @@ export async function pollMonidTask(
           res = await fetch(`${ctx.baseUrl}/video/generations/${encodeURIComponent(taskId)}`, {
             headers: {
               Authorization: `Bearer ${ctx.apiKey}`,
-              "User-Agent": "ScrollWorld-Studio/1.0",
+              "User-Agent": "OrbitFlow-Space/1.0",
             },
             signal: reqTimeout.signal,
           });

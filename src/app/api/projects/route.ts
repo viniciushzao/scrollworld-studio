@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { ProjectRepository } from "@/lib/db/repository";
 import { CreateProjectSchema } from "@/lib/types/api";
 import { getAuthenticatedUser, authenticateUserFromRequest, hasPermission } from "@/lib/security/auth";
+import { createSafeErrorResponse } from "@/lib/security/error-sanitizer";
 import { checkRateLimit, getClientIdentifier, createRateLimitHeaders, RateLimitPresets } from "@/lib/security/rate-limit";
 
 export async function GET(request: NextRequest) {
@@ -44,16 +45,11 @@ export async function GET(request: NextRequest) {
       count: projects.length,
       data: projects,
     });
-  } catch (error: any) {
-    console.error("[API GET /api/projects] Error:", error);
-    return NextResponse.json(
-      {
-        success: false,
-        error: "Failed to fetch projects",
-        details: error?.message,
-      },
-      { status: 500 }
-    );
+  } catch (error: unknown) {
+    return createSafeErrorResponse(error, {
+      publicError: "Failed to fetch projects",
+      logPrefix: "[API GET /api/projects]",
+    });
   }
 }
 
@@ -106,27 +102,10 @@ export async function POST(request: NextRequest) {
       },
       { status: 201 }
     );
-  } catch (error: any) {
-    console.error("[API POST /api/projects] Error:", error);
-
-    if (error?.name === "ZodError") {
-      return NextResponse.json(
-        {
-          success: false,
-          error: "Validation failed",
-          details: error.errors,
-        },
-        { status: 400 }
-      );
-    }
-
-    return NextResponse.json(
-      {
-        success: false,
-        error: "Failed to create project",
-        details: error?.message,
-      },
-      { status: 500 }
-    );
+  } catch (error: unknown) {
+    return createSafeErrorResponse(error, {
+      publicError: "Failed to create project",
+      logPrefix: "[API POST /api/projects]",
+    });
   }
 }

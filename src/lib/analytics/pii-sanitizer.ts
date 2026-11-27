@@ -108,7 +108,7 @@ export function sanitizeUrlString(rawUrl: string): string {
 
   try {
     const hasProtocol = rawUrl.startsWith("http://") || rawUrl.startsWith("https://");
-    const parsed = new URL(hasProtocol ? rawUrl : `https://scrollworld.studio${rawUrl.startsWith("/") ? "" : "/"}${rawUrl}`);
+    const parsed = new URL(hasProtocol ? rawUrl : `https://orbitflow.space${rawUrl.startsWith("/") ? "" : "/"}${rawUrl}`);
 
     const safeSearchParams = new URLSearchParams();
     const ALLOWED_QUERY_KEYS = new Set([

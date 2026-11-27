@@ -4,6 +4,7 @@ import { z } from "zod";
 import { ProjectRepository } from "@/lib/db/repository";
 import { UpdateProjectSchema, UpdateSceneInputSchema } from "@/lib/types/api";
 import { getAuthenticatedUser, authenticateUserFromRequest, verifyProjectOwnership } from "@/lib/security/auth";
+import { createSafeErrorResponse, redactSensitiveErrorText } from "@/lib/security/error-sanitizer";
 import { checkRateLimit, getClientIdentifier, createRateLimitHeaders, RateLimitPresets } from "@/lib/security/rate-limit";
 
 const UpdateScenePutSchema = UpdateSceneInputSchema.extend({
@@ -134,16 +135,11 @@ export async function GET(
       success: true,
       data: project,
     });
-  } catch (error: any) {
-    console.error("[API GET /api/projects/[id]] Error:", error);
-    return NextResponse.json(
-      {
-        success: false,
-        error: "Failed to fetch project",
-        details: error?.message,
-      },
-      { status: 500 }
-    );
+  } catch (error: unknown) {
+    return createSafeErrorResponse(error, {
+      publicError: "Failed to fetch project",
+      logPrefix: "[API GET /api/projects/[id]]",
+    });
   }
 }
 
@@ -211,39 +207,22 @@ export async function PUT(
       message: "Project updated successfully",
       data: updated,
     });
-  } catch (error: any) {
-    console.error("[API PUT /api/projects/[id]] Error:", error);
-
-    if (error?.name === "ZodError") {
-      return NextResponse.json(
-        {
-          success: false,
-          error: "Validation failed",
-          details: error.errors,
-        },
-        { status: 400 }
-      );
-    }
-
-    if (error?.message?.includes("Unauthorized")) {
+  } catch (error: unknown) {
+    if (error instanceof Error && error.message.includes("Unauthorized")) {
       return NextResponse.json(
         {
           success: false,
           error: "Forbidden",
-          message: error.message,
+          message: "You do not have permission to modify this project.",
         },
         { status: 403 }
       );
     }
 
-    return NextResponse.json(
-      {
-        success: false,
-        error: "Failed to update project",
-        details: error?.message,
-      },
-      { status: 500 }
-    );
+    return createSafeErrorResponse(error, {
+      publicError: "Failed to update project",
+      logPrefix: "[API PUT /api/projects/[id]]",
+    });
   }
 }
 
@@ -319,35 +298,32 @@ export async function DELETE(
       const projectPrefix = `projects/${existing.id}`;
       await r2Client.deletePrefix(projectPrefix);
       await r2Client.purgeCdnCache([`${projectPrefix}/*`]);
-    } catch (cleanupErr) {
-      console.warn(`[API DELETE /api/projects/[id]] Storage cleanup warning for project ${existing.id}:`, cleanupErr);
+    } catch (cleanupErr: unknown) {
+      console.warn(
+        `[API DELETE /api/projects/[id]] Storage cleanup warning for project ${existing.id}:`,
+        redactSensitiveErrorText(cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr))
+      );
     }
 
     return NextResponse.json({
       success: true,
       message: "Project deleted successfully",
     });
-  } catch (error: any) {
-    console.error("[API DELETE /api/projects/[id]] Error:", error);
-
-    if (error?.message?.includes("Unauthorized")) {
+  } catch (error: unknown) {
+    if (error instanceof Error && error.message.includes("Unauthorized")) {
       return NextResponse.json(
         {
           success: false,
           error: "Forbidden",
-          message: error.message,
+          message: "You do not have permission to delete this project.",
         },
         { status: 403 }
       );
     }
 
-    return NextResponse.json(
-      {
-        success: false,
-        error: "Failed to delete project",
-        details: error?.message,
-      },
-      { status: 500 }
-    );
+    return createSafeErrorResponse(error, {
+      publicError: "Failed to delete project",
+      logPrefix: "[API DELETE /api/projects/[id]]",
+    });
   }
 }

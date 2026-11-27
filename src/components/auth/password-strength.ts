@@ -1,10 +1,13 @@
 import type { TranslationParams } from "@/lib/i18n/types";
+import { detectWeakPasswordPattern } from "@/lib/security/email-hygiene";
 
 export interface PasswordValidation {
   hasMinLength: boolean;
   hasLetter: boolean;
   hasNumber: boolean;
   hasSpecialOrUpper: boolean;
+  hasWeakPattern: boolean;
+  weakWarning: string | null;
   score: number;
 }
 
@@ -27,6 +30,8 @@ export function calculatePasswordStrength(password: string): PasswordValidation 
   const hasNumber = /[0-9]/.test(password);
   const hasSpecialOrUpper = /[A-Z]/.test(password) || /[^a-zA-Z0-9]/.test(password);
 
+  const weakCheck = detectWeakPasswordPattern(password);
+
   let score = 0;
   if (hasLetter) score++;
   if (hasNumber) score++;
@@ -38,11 +43,17 @@ export function calculatePasswordStrength(password: string): PasswordValidation 
     score = Math.min(score, 1);
   }
 
+  if (weakCheck.weak) {
+    score = Math.min(score, 1);
+  }
+
   return {
     hasMinLength,
     hasLetter,
     hasNumber,
     hasSpecialOrUpper,
+    hasWeakPattern: weakCheck.weak,
+    weakWarning: weakCheck.message ?? null,
     score,
   };
 }

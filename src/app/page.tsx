@@ -19,7 +19,7 @@ import {
 } from "@/services/seo";
 
 const LANDING_DESCRIPTION =
-  "OrbitFlow Studio generates continuous frame-locked 60 FPS interactive video worlds with generative AI, zero buffering, and instant scroll-driven playback.";
+  "Orbit Flow Space generates continuous frame-locked 60 FPS interactive video worlds with generative AI, zero buffering, and instant scroll-driven playback.";
 
 export const metadata: Metadata = {
   title: SITE_TITLE_DEFAULT,
@@ -42,7 +42,7 @@ export const metadata: Metadata = {
         url: OG_IMAGE_PATH,
         width: OG_IMAGE_WIDTH,
         height: OG_IMAGE_HEIGHT,
-        alt: "OrbitFlow Studio - Galaxy S26 Ultra 60 FPS Showcase",
+        alt: "Orbit Flow Space - Galaxy S26 Ultra 60 FPS Showcase",
       },
     ],
   },

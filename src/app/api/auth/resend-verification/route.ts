@@ -9,6 +9,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { EmailVerificationService } from "@/services/email/verification.service";
+import { createSafeErrorResponse } from "@/lib/security/error-sanitizer";
 import {
   getClientIp,
   checkRateLimitAsync,
@@ -107,13 +108,17 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       if (resendResult.code === "ALREADY_VERIFIED") {
         return NextResponse.json(
           {
-            success: false,
-            code: "ALREADY_VERIFIED",
-            error:
-              resendResult.error ||
-              "Este e-mail já foi verificado e a conta está ativa.",
+            success: true,
+            code: "OTP_RESENT",
+            data: {
+              email,
+              expiresInSeconds: 900,
+              resendCooldownSeconds: 60,
+            },
+            message:
+              "Se o e-mail estiver pendente de verificação, enviamos um novo código de 6 dígitos.",
           },
-          { status: 409 }
+          { status: 200 }
         );
       }
 
@@ -138,21 +143,16 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
           expiresInSeconds: resendResult.expiresInSeconds,
           resendCooldownSeconds: resendResult.resendCooldownSeconds,
         },
-        message: "Um novo código de 6 dígitos foi enviado para o seu e-mail.",
+        message:
+          "Se o e-mail estiver pendente de verificação, enviamos um novo código de 6 dígitos.",
       },
       { status: 200 }
     );
   } catch (err: unknown) {
-    const message =
-      err instanceof Error ? err.message : "Erro interno ao reenviar código OTP.";
-    return NextResponse.json(
-      {
-        success: false,
-        code: "INTERNAL_ERROR",
-        error: "Falha interna ao processar reenvio do código.",
-        message,
-      },
-      { status: 500 }
-    );
+    return createSafeErrorResponse(err, {
+      publicError: "Falha interna ao processar reenvio do código.",
+      code: "INTERNAL_ERROR",
+      logPrefix: "[POST /api/auth/resend-verification]",
+    });
   }
 }

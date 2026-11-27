@@ -79,7 +79,16 @@ export class WebhookRepository {
         eventId || `evt_${crypto.randomUUID().replace(/-/g, "").slice(0, 10)}`;
       const result = await this.recordEvent(provider, finalEventId, eventType, payload);
       const ev = result.event;
-      if (status && status !== ev.status) ev.status = status;
+      if (status === "PROCESSED" && ev.status !== "PROCESSED") {
+        const marked = await this.markProcessed(provider, finalEventId);
+        if (marked) {
+          Object.assign(ev, marked);
+        } else {
+          ev.status = "PROCESSED";
+        }
+      } else if (status && status !== ev.status) {
+        ev.status = status;
+      }
       return Object.assign(ev, {
         event: ev,
         isNew: result.isNew,
@@ -107,6 +116,8 @@ export class WebhookRepository {
           const alreadyProcessed = existing.status === "PROCESSED";
           let inFlight = existing.status === "PENDING" && !isStalePending;
 
+          let claimedAttempts = existing.attempts;
+
           if (isStalePending) {
             try {
               const staleThreshold = new Date(Date.now() - STALE_PENDING_MS);
@@ -115,6 +126,7 @@ export class WebhookRepository {
                 data: { attempts: { increment: 1 }, updatedAt: new Date() },
               });
               if (claimed.count === 0) inFlight = true;
+              else claimedAttempts = existing.attempts + 1;
             } catch {
               inFlight = true;
             }
@@ -125,12 +137,13 @@ export class WebhookRepository {
                 data: { status: "PENDING", attempts: { increment: 1 }, updatedAt: new Date() },
               });
               inFlight = claimed.count === 0;
+              if (!inFlight) claimedAttempts = existing.attempts + 1;
             } catch {
               inFlight = true;
             }
           }
 
-          return { event: existing as DBWebhookEvent, isNew: false, alreadyProcessed, inFlight };
+          return { event: existing as DBWebhookEvent, isNew: false, alreadyProcessed, inFlight, claimedAttempts };
         }
 
         const created = await prisma.webhookEvent.create({
@@ -149,7 +162,7 @@ export class WebhookRepository {
           inMemoryWebhookEvents.set(key, typedEvent);
           inMemoryWebhookEvents.set(typedEvent.id, typedEvent);
         }
-        return { event: typedEvent, isNew: true, alreadyProcessed: false };
+        return { event: typedEvent, isNew: true, alreadyProcessed: false, claimedAttempts: 1 };
       } catch (err: any) {
         if (err?.code === "P2002") {
           const existing = await prisma.webhookEvent.findUnique({
@@ -296,16 +309,22 @@ export class WebhookRepository {
   public static async markFailed(
     provider: string,
     eventId: string,
-    error: string
+    error: string,
+    expectedAttempts?: number
   ): Promise<DBWebhookEvent | null> {
     const key = this.makeKey(provider, eventId);
     const now = new Date();
 
     if (isDatabaseConfigured()) {
       try {
-        // Enforce state precondition: only transition PENDING -> FAILED
+        // Enforce state + attempts fencing precondition: only transition active PENDING claim -> FAILED
         await prisma.webhookEvent.updateMany({
-          where: { provider, eventId, status: "PENDING" },
+          where: {
+            provider,
+            eventId,
+            status: "PENDING",
+            ...(typeof expectedAttempts === "number" ? { attempts: expectedAttempts } : {}),
+          },
           data: { status: "FAILED", error, updatedAt: now },
         });
 

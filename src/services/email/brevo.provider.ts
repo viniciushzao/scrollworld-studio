@@ -50,8 +50,8 @@ export class BrevoEmailProvider {
 
   public static getSenderConfig(): { name: string; email: string } {
     return {
-      name: process.env.BREVO_SENDER_NAME || "OrbitFlow Studio",
-      email: process.env.BREVO_SENDER_EMAIL || "nao-responda@orbitflow.studio",
+      name: process.env.BREVO_SENDER_NAME || "Orbit Flow Space",
+      email: process.env.BREVO_SENDER_EMAIL || "noreply@orbitflow.space",
     };
   }
 

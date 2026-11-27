@@ -179,7 +179,7 @@ export async function POST(request: NextRequest) {
       allow_promotion_codes: true,
       billing_address_collection: "auto",
       branding_settings: {
-        display_name: "OrbitFlow Studio",
+        display_name: "Orbit Flow Space",
         border_style: "rounded",
         button_color: "#0071e3",
       },

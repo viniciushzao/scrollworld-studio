@@ -6,6 +6,7 @@ import { getFfmpegBinaryPath, getFfprobeBinaryPath } from "@/lib/ffmpeg/paths";
 import { MonidApiClient } from "@/lib/ai/monid";
 import { getAuthenticatedUser } from "@/lib/security/auth";
 import { checkRateLimit, getClientIdentifier, createRateLimitHeaders, RateLimitPresets } from "@/lib/security/rate-limit";
+import { createSafeErrorResponse, redactSensitiveErrorText } from "@/lib/security/error-sanitizer";
 
 export interface SystemHealthCheckResult {
   healthy: boolean;
@@ -52,6 +53,7 @@ let cachedHealth: CachedHealth | null = null;
 const CACHE_TTL_MS = 60 * 1000;
 
 export async function GET(request: NextRequest) {
+  try {
   // 1. Rate limiting
   const clientIp = getClientIdentifier(request);
   const rateCheck = await checkRateLimit(clientIp, RateLimitPresets.PUBLIC_API);
@@ -98,9 +100,9 @@ export async function GET(request: NextRequest) {
       monidStatus = health.status === "healthy" ? "healthy" : "warning";
       monidMessage = health.message;
       monidBalance = health.balanceUsd;
-    } catch (e: any) {
+    } catch (e: unknown) {
       monidStatus = "warning";
-      monidMessage = `Monid check fallback: ${e?.message || e}`;
+      monidMessage = `Monid check fallback: ${redactSensitiveErrorText(e instanceof Error ? e.message : String(e))}`;
     }
 
     // 3. Check FFmpeg & FFprobe
@@ -128,9 +130,9 @@ export async function GET(request: NextRequest) {
         ffmpegMessage = `FFmpeg binary failed execution at: ${ffmpegPath}`;
         errors.push(ffmpegMessage);
       }
-    } catch (e: any) {
+    } catch (e: unknown) {
       ffmpegStatus = "unhealthy";
-      ffmpegMessage = `Error testing FFmpeg: ${e?.message || e}`;
+      ffmpegMessage = `Error testing FFmpeg: ${redactSensitiveErrorText(e instanceof Error ? e.message : String(e))}`;
       errors.push(ffmpegMessage);
     }
 
@@ -151,9 +153,9 @@ export async function GET(request: NextRequest) {
 
       storageStatus = "healthy";
       storageMessage = "Public generated asset storage directories are writable.";
-    } catch (e: any) {
+    } catch (e: unknown) {
       storageStatus = "unhealthy";
-      storageMessage = `Failed to create/write asset directories: ${e?.message || e}`;
+      storageMessage = `Failed to create/write asset directories: ${redactSensitiveErrorText(e instanceof Error ? e.message : String(e))}`;
       errors.push(storageMessage);
     }
 
@@ -220,7 +222,7 @@ export async function GET(request: NextRequest) {
         hasApiKey: baseResult.checks.monid.hasApiKey,
         activeModel: baseResult.checks.monid.activeModel,
         balanceUsd: isAdmin ? baseResult.checks.monid.balanceUsd : undefined,
-        message: baseResult.checks.monid.message,
+        message: isAdmin ? baseResult.checks.monid.message : "Monid video synthesis check completed",
       },
       ffmpeg: {
         status: baseResult.checks.ffmpeg.status,
@@ -234,11 +236,17 @@ export async function GET(request: NextRequest) {
         localPublicWritable: baseResult.checks.storage.localPublicWritable,
         stillsPath: isAdmin ? baseResult.checks.storage.stillsPath : "[REDACTED]",
         videosPath: isAdmin ? baseResult.checks.storage.videosPath : "[REDACTED]",
-        message: baseResult.checks.storage.message,
+        message: isAdmin ? baseResult.checks.storage.message : "Storage check completed",
       },
     },
     errors: isAdmin ? baseResult.errors : [],
   };
 
   return NextResponse.json(responseResult, { status: 200 });
+  } catch (error: unknown) {
+    return createSafeErrorResponse(error, {
+      logPrefix: "[GET /api/health]",
+      publicError: "Erro interno ao verificar saúde do sistema.",
+    });
+  }
 }

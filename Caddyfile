@@ -1,0 +1,12 @@
+{
+	email {$ACME_EMAIL:admin@orbitflow.studio}
+}
+
+www.orbitflow.space {
+	redir https://orbitflow.space{uri} permanent
+}
+
+{$SITE_ADDRESS:orbitflow.space} {
+	encode zstd gzip
+	reverse_proxy web:3000
+}

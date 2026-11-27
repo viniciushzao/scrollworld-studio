@@ -112,6 +112,9 @@ function RegisterForm() {
     if (!passwordAnalysis.hasLetter || !passwordAnalysis.hasNumber) {
       return setErrorMessage(dict.auth.validationErrors.passwordRequirements);
     }
+    if (passwordAnalysis.hasWeakPattern && passwordAnalysis.weakWarning) {
+      return setErrorMessage(passwordAnalysis.weakWarning);
+    }
     if (password !== confirmPassword) {
       return setErrorMessage(dict.auth.validationErrors.passwordMismatch);
     }
@@ -161,7 +164,7 @@ function RegisterForm() {
           />
 
           {errorMessage && (
-            <div className={`mb-4 rounded-xl border p-3 text-xs flex flex-col gap-2 ${isEmailDuplicate ? "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300" : "border-red-500/20 bg-red-500/10 text-red-600 dark:text-red-400"}`}>
+            <div role="alert" className={`mb-4 rounded-xl border p-3 text-xs flex flex-col gap-2 ${isEmailDuplicate ? "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300" : "border-red-500/20 bg-red-500/10 text-red-600 dark:text-red-400"}`}>
               <div className="flex items-start gap-2">
                 <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
                 <span>{errorMessage}</span>
@@ -179,32 +182,32 @@ function RegisterForm() {
 
           <form onSubmit={handleSubmit} className="space-y-3.5">
             <div>
-              <label className="block text-xs font-medium text-[#1d1d1f] dark:text-[#f5f5f7] mb-1.5">
+              <label htmlFor="register-name" className="block text-xs font-medium text-[#1d1d1f] dark:text-[#f5f5f7] mb-1.5">
                 {dict.auth.nameLabel}
               </label>
               <div className="relative">
                 <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-[#86868b]">
                   <User className="h-4 w-4" />
                 </div>
-                <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder={dict.auth.namePlaceholder} required autoComplete="name" className={INPUT_CLASS} />
+                <input id="register-name" type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder={dict.auth.namePlaceholder} required autoComplete="name" className={INPUT_CLASS} />
               </div>
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[#1d1d1f] dark:text-[#f5f5f7] mb-1.5">
+              <label htmlFor="register-email" className="block text-xs font-medium text-[#1d1d1f] dark:text-[#f5f5f7] mb-1.5">
                 {dict.auth.emailLabel}
               </label>
               <div className="relative">
                 <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-[#86868b]">
                   <Mail className="h-4 w-4" />
                 </div>
-                <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder={dict.auth.emailPlaceholder} required autoComplete="email" className={INPUT_CLASS} />
+                <input id="register-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder={dict.auth.emailPlaceholder} required autoComplete="email" className={INPUT_CLASS} />
               </div>
             </div>
 
             <div>
               <div className="flex items-center justify-between mb-1.5">
-                <label className="text-xs font-medium text-[#1d1d1f] dark:text-[#f5f5f7]">
+                <label htmlFor="register-password" className="text-xs font-medium text-[#1d1d1f] dark:text-[#f5f5f7]">
                   {dict.auth.passwordLabel}
                 </label>
                 {passwordStrengthLabel && (
@@ -217,7 +220,7 @@ function RegisterForm() {
                 <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-[#86868b]">
                   <Lock className="h-4 w-4" />
                 </div>
-                <input type={showPassword ? "text" : "password"} value={password} onChange={(e) => setPassword(e.target.value)} placeholder={dict.auth.passwordPlaceholder} required autoComplete="new-password" className={`${INPUT_CLASS} pr-9`} />
+                <input id="register-password" type={showPassword ? "text" : "password"} value={password} onChange={(e) => setPassword(e.target.value)} placeholder={dict.auth.passwordPlaceholder} required autoComplete="new-password" className={`${INPUT_CLASS} pr-9`} />
                 <button type="button" onClick={() => setShowPassword(!showPassword)} aria-label={showPassword ? dict.auth.hidePassword : dict.auth.showPassword} className="absolute inset-y-0 right-0 pr-3 flex items-center text-[#86868b] hover:text-[#1d1d1f] dark:hover:text-white cursor-pointer">
                   {showPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                 </button>

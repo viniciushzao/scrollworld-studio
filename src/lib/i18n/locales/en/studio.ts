@@ -171,7 +171,7 @@ export const enStudio: StudioTranslations = {
     generateButton: "Generate OrbitFlow World (6s Previz)",
     generatingButton: "Generating World Pipeline...",
     pipelineActive: "GENERATION PIPELINE ACTIVE",
-    modalTitle: "New OrbitFlow Studio World",
+    modalTitle: "New Orbit Flow Space World",
     stepIndicator: "Step {step} of 4 • {stepName}",
     stepNames: { creativeVision: "creative_vision", artStyle: "art_style", cameraMotion: "camera_motion", generation: "generation" },
     step1UploadBadge: "Custom Image Sequence Upload",

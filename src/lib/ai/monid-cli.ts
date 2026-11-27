@@ -124,7 +124,7 @@ export async function checkMonidApiHealth(baseUrl: string, apiKey: string): Prom
       headers: {
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
-        "User-Agent": "ScrollWorld-Studio/1.0",
+        "User-Agent": "OrbitFlow-Space/1.0",
       },
       signal: fetchSignal,
     });
@@ -134,7 +134,7 @@ export async function checkMonidApiHealth(baseUrl: string, apiKey: string): Prom
         headers: {
           Authorization: `Bearer ${apiKey}`,
           "Content-Type": "application/json",
-          "User-Agent": "ScrollWorld-Studio/1.0",
+          "User-Agent": "OrbitFlow-Space/1.0",
         },
         signal: createTimeoutSignal(10_000),
       });

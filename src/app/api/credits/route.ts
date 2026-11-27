@@ -1,7 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "node:crypto";
-import { CreditRepository } from "@/lib/db/repository";
+import { z } from "zod";
+import { CreditRepository, DBCreditTransaction } from "@/lib/db/repository";
 import { getAuthenticatedUser, authenticateUserFromRequest, hasPermission } from "@/lib/security/auth";
+import { createSafeErrorResponse } from "@/lib/security/error-sanitizer";
+
+const CreditGrantSchema = z.object({
+  amount: z.coerce.number().finite().positive("Top-up amount must be a positive number"),
+  userId: z.string().trim().min(1).optional(),
+  description: z.string().trim().max(500).optional(),
+});
 
 export async function GET(request: NextRequest) {
   try {
@@ -32,18 +40,9 @@ export async function GET(request: NextRequest) {
 
     const balance = await CreditRepository.getBalance(authUser.id);
 
-    let transactions: any[] = [];
+    let transactions: DBCreditTransaction[] = [];
     try {
-      if (typeof (CreditRepository as any).getTransactions === "function") {
-        transactions = await (CreditRepository as any).getTransactions(authUser.id, 15);
-      } else if (process.env.DATABASE_URL) {
-        const { prisma } = await import("@/lib/db/prisma");
-        transactions = await prisma.creditTransaction.findMany({
-          where: { userId: authUser.id },
-          orderBy: { createdAt: "desc" },
-          take: 15,
-        });
-      }
+      transactions = await CreditRepository.getTransactions(authUser.id, 15);
     } catch {
       transactions = [];
     }
@@ -59,16 +58,11 @@ export async function GET(request: NextRequest) {
       },
       transactions,
     });
-  } catch (error: any) {
-    console.error("[API GET /api/credits] Error:", error);
-    return NextResponse.json(
-      {
-        success: false,
-        error: "Failed to fetch credit balance",
-        details: error?.message,
-      },
-      { status: 500 }
-    );
+  } catch (error: unknown) {
+    return createSafeErrorResponse(error, {
+      publicError: "Failed to fetch credit balance",
+      logPrefix: "[API GET /api/credits]",
+    });
   }
 }
 
@@ -120,15 +114,36 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    let body: any = {};
+    let rawBody: unknown = {};
     try {
-      body = await request.json();
-    } catch {}
+      rawBody = await request.json();
+    } catch {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Invalid JSON payload",
+          message: "Request body must be valid JSON.",
+        },
+        { status: 400 }
+      );
+    }
 
-    const amount = CreditRepository.roundCents(Number(body.amount));
-    const targetUserId = body.userId || (authUser ? authUser.id : null);
+    const parsedBody = CreditGrantSchema.safeParse(rawBody);
+    if (!parsedBody.success) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Invalid amount",
+          message: parsedBody.error.issues[0]?.message || "Top-up amount must be a positive number",
+        },
+        { status: 400 }
+      );
+    }
+
+    const amount = CreditRepository.roundCents(parsedBody.data.amount);
+    const targetUserId = parsedBody.data.userId || (authUser ? authUser.id : null);
     const description =
-      body.description || (isInternalAuthorized ? "Internal system credit grant" : "Admin credit grant");
+      parsedBody.data.description || (isInternalAuthorized ? "Internal system credit grant" : "Admin credit grant");
 
     if (!targetUserId) {
       return NextResponse.json(
@@ -136,17 +151,6 @@ export async function POST(request: NextRequest) {
           success: false,
           error: "Missing userId",
           message: "Target userId is required for credit allocation.",
-        },
-        { status: 400 }
-      );
-    }
-
-    if (isNaN(amount) || amount <= 0) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: "Invalid amount",
-          message: "Top-up amount must be a positive number",
         },
         { status: 400 }
       );
@@ -166,15 +170,10 @@ export async function POST(request: NextRequest) {
         authorizedBy: isInternalAuthorized ? "system:internal" : authUser!.id,
       },
     });
-  } catch (error: any) {
-    console.error("[API POST /api/credits] Error:", error);
-    return NextResponse.json(
-      {
-        success: false,
-        error: "Failed to add credits",
-        details: error?.message,
-      },
-      { status: 500 }
-    );
+  } catch (error: unknown) {
+    return createSafeErrorResponse(error, {
+      publicError: "Failed to add credits",
+      logPrefix: "[API POST /api/credits]",
+    });
   }
 }

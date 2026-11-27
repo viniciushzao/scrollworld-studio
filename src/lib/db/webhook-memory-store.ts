@@ -28,6 +28,7 @@ export interface WebhookRecordResult {
   isNew: boolean;
   alreadyProcessed: boolean;
   inFlight?: boolean;
+  claimedAttempts?: number;
 }
 
 export const STALE_PENDING_MS = 5 * 60 * 1000;

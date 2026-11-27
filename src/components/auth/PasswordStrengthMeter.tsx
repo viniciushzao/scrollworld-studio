@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { Check } from "lucide-react";
+import { AlertTriangle, Check } from "lucide-react";
 import { PasswordValidation, PasswordStrengthMeta } from "./password-strength";
 
 interface PasswordStrengthMeterProps {
@@ -83,6 +83,16 @@ export function PasswordStrengthMeter({
           <span>{t("auth.passwordRuleNumbers", "Pelo menos um número")}</span>
         </span>
       </div>
+
+      {passwordAnalysis.hasWeakPattern && passwordAnalysis.weakWarning && (
+        <div
+          role="alert"
+          className="mt-1.5 flex items-start gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-800 dark:text-amber-300"
+        >
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+          <span>{passwordAnalysis.weakWarning}</span>
+        </div>
+      )}
     </div>
   );
 }

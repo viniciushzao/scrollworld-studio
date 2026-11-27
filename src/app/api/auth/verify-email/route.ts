@@ -174,16 +174,11 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
     return response;
   } catch (err: unknown) {
-    const message =
-      err instanceof Error ? err.message : "Erro interno ao verificar código OTP.";
-    return NextResponse.json(
-      {
-        success: false,
-        code: "INTERNAL_ERROR",
-        error: "Falha interna ao validar código de verificação.",
-        message,
-      },
-      { status: 500 }
-    );
+    const { createSafeErrorResponse } = await import("@/lib/security/error-sanitizer");
+    return createSafeErrorResponse(err, {
+      publicError: "Falha interna ao validar código de verificação.",
+      code: "INTERNAL_ERROR",
+      logPrefix: "[POST /api/auth/verify-email]",
+    });
   }
 }

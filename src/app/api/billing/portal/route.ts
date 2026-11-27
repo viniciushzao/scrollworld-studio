@@ -115,15 +115,10 @@ export async function POST(request: NextRequest) {
       url: portalSession.url,
     });
   } catch (error: unknown) {
-    const details = error instanceof Error ? error.message : String(error);
-    console.error("[API POST /api/billing/portal] Error:", error);
-    return NextResponse.json(
-      {
-        success: false,
-        error: "Failed to open billing portal",
-        details,
-      },
-      { status: 500 }
-    );
+    const { createSafeErrorResponse } = await import("@/lib/security/error-sanitizer");
+    return createSafeErrorResponse(error, {
+      publicError: "Failed to open billing portal",
+      logPrefix: "[API POST /api/billing/portal]",
+    });
   }
 }

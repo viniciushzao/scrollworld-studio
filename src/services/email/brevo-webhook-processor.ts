@@ -47,7 +47,7 @@ export async function executeProcessBrevoWebhook(
   const email = String(payload.email || "").toLowerCase().trim();
   const messageId =
     String(payload["message-id"] || payload.messageId || "").trim() ||
-    `<webhook_${crypto.randomBytes(6).toString("hex")}@scrollworld.studio>`;
+    `<webhook_${crypto.randomBytes(6).toString("hex")}@orbitflow.space>`;
 
   let mappedStatus: EmailDeliveryStatus = "SENT";
   let shouldSuppress = false;
@@ -137,7 +137,7 @@ export async function executeProcessBrevoWebhook(
   const updatedLog: EmailDeliveryLog = {
     id: existingLog?.id || `edl_${crypto.randomBytes(8).toString("hex")}`,
     userId: existingLog?.userId || user?.id || "usr_webhook_external",
-    email: email || existingLog?.email || "unknown@scrollworld.studio",
+    email: email || existingLog?.email || "unknown@orbitflow.space",
     brevoMessageId: messageId,
     templateOrSubject: String(
       payload.subject || existingLog?.templateOrSubject || "OTP Verification"

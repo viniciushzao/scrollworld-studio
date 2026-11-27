@@ -120,7 +120,7 @@ export function ExportModal({ project, isOpen, onClose, onExportConflict }: Expo
   const safeProjectId = escapeHtml(project.id);
   const safeTitle = escapeHtml(project.title);
 
-  const embedCode = `<!-- OrbitFlow Studio Universal Embed (<12KB) -->
+  const embedCode = `<!-- Orbit Flow Space Universal Embed (<12KB) -->
 <div id="orbitflow-${safeProjectId}" style="width: 100%; height: 100vh; position: relative;"></div>
 <script src="${originUrl}/embed/scroll-world.js" async></script>
 <script>
@@ -139,7 +139,7 @@ export function ExportModal({ project, isOpen, onClose, onExportConflict }: Expo
   });
 </script>`;
 
-  const webComponentCode = `<!-- OrbitFlow Studio Native Web Component (Shadow DOM) -->
+  const webComponentCode = `<!-- Orbit Flow Space Native Web Component (Shadow DOM) -->
 <script type="module" src="${originUrl}/embed/scroll-world.js"></script>
 
 <scroll-world
@@ -180,7 +180,7 @@ export default function ExperiencePage() {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${safeTitle} | OrbitFlow Studio</title>
+  <title>${safeTitle} | Orbit Flow Space</title>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body { background: #000; color: #fff; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif; overflow-x: hidden; }

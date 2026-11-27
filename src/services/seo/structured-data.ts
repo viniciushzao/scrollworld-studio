@@ -69,7 +69,7 @@ export function generateGalaxyS26VideoObjectJsonLd() {
     "@type": "VideoObject",
     name: "Samsung Galaxy S26 Ultra 60 FPS Scroll Scrub Showcase",
     description:
-      "Apresentação interativa do Samsung Galaxy S26 Ultra com decodificação contínua a 60 FPS e compressão de vídeo GOP 8 gerada pelo OrbitFlow Studio.",
+      "Apresentação interativa do Samsung Galaxy S26 Ultra com decodificação contínua a 60 FPS e compressão de vídeo GOP 8 gerada pelo Orbit Flow Space.",
     thumbnailUrl: [
       `${SITE_URL}/generated/samsung_s26_scene1_start.png`,
       `${SITE_URL}/generated/samsung_s26_scene1_mid.png`,

@@ -379,8 +379,8 @@ async function runRegisterTestSuite() {
     body: JSON.stringify({
       name: "Race Condition Test",
       email: "race_condition@scrollworld.studio",
-      password: "Password123",
-      confirmPassword: "Password123",
+      password: "RaceSecure98!",
+      confirmPassword: "RaceSecure98!",
       termsAccepted: true,
     }),
   });

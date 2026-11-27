@@ -10,17 +10,18 @@ import { NextRequest, NextResponse } from "next/server";
 import Stripe from "stripe";
 import { getStripeClient } from "@/lib/stripe/client";
 import { processStripeWebhookEvent } from "@/lib/stripe/webhook-handler";
+import { createSafeErrorResponse } from "@/lib/security/error-sanitizer";
 
 export async function POST(request: NextRequest) {
   const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
 
   if (!webhookSecret || webhookSecret.trim() === "") {
-    console.error("[Stripe Webhook] Server configuration error: STRIPE_WEBHOOK_SECRET is not set.");
+    console.error("[Stripe Webhook] Server configuration error: webhook secret is not set.");
     return NextResponse.json(
       {
         success: false,
         error: "Webhook secret unconfigured",
-        message: "STRIPE_WEBHOOK_SECRET is not configured on the server.",
+        message: "Payment webhook configuration is incomplete on the server.",
       },
       { status: 500 }
     );
@@ -42,27 +43,27 @@ export async function POST(request: NextRequest) {
   try {
     // Next.js 15: Read raw string body for cryptographic signature verification
     rawBody = await request.text();
-  } catch (err: any) {
+  } catch {
     return NextResponse.json(
       {
         success: false,
         error: "Failed to read request body",
-        details: err?.message,
       },
       { status: 400 }
     );
   }
 
-  let stripeEvent: any;
+  let stripeEvent: Stripe.Event;
   try {
     stripeEvent = Stripe.webhooks.constructEvent(rawBody, signature, webhookSecret);
-  } catch (err: any) {
-    console.warn(`[Stripe Webhook] Cryptographic signature verification failed:`, err?.message);
+  } catch (err: unknown) {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    console.warn(`[Stripe Webhook] Cryptographic signature verification failed:`, errMsg);
     return NextResponse.json(
       {
         success: false,
         error: "Invalid signature",
-        message: `Stripe signature verification failed: ${err?.message}`,
+        message: "Invalid Stripe webhook signature.",
       },
       { status: 400 }
     );
@@ -73,16 +74,15 @@ export async function POST(request: NextRequest) {
     const result = await processStripeWebhookEvent(stripeEvent);
 
     if (!result.success) {
-      return NextResponse.json(
-        {
+      return createSafeErrorResponse(new Error(result.error || "Webhook processing failed"), {
+        publicError: "Webhook processing failed",
+        logPrefix: "[Stripe Webhook]",
+        extraFields: {
           received: true,
-          success: false,
-          error: result.error || "Webhook processing failed",
           eventId: result.eventId,
           eventType: result.eventType,
         },
-        { status: 500 }
-      );
+      });
     }
 
     return NextResponse.json({
@@ -92,15 +92,11 @@ export async function POST(request: NextRequest) {
       eventType: result.eventType,
       alreadyProcessed: result.alreadyProcessed || false,
     });
-  } catch (err: any) {
-    console.error(`[Stripe Webhook] Handler failure:`, err);
-    return NextResponse.json(
-      {
-        received: true,
-        success: false,
-        error: err?.message || "Webhook handling failure",
-      },
-      { status: 500 }
-    );
+  } catch (err: unknown) {
+    return createSafeErrorResponse(err, {
+      publicError: "Webhook handling failure",
+      logPrefix: "[Stripe Webhook]",
+      extraFields: { received: true },
+    });
   }
 }

@@ -6,7 +6,7 @@
  * - SMTP_PORT: Port (default: 587)
  * - SMTP_USER: Username / API Key
  * - SMTP_PASS: Password / Secret
- * - SMTP_FROM: Default sender address (e.g., "OrbitFlow Studio <no-reply@scrollworld.studio>")
+ * - SMTP_FROM: Default sender address (e.g., "Orbit Flow Space <no-reply@orbitflow.space>")
  * 
  * Supports secure mock/sandbox mode during testing and development.
  */
@@ -168,7 +168,7 @@ export class SmtpMailer {
       };
     }
 
-    const defaultFrom = process.env.SMTP_FROM || "OrbitFlow Studio <no-reply@scrollworld.studio>";
+    const defaultFrom = process.env.SMTP_FROM || "Orbit Flow Space <no-reply@orbitflow.space>";
     const fromAddress = rawFrom || defaultFrom;
     const emailId = `mail_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
 

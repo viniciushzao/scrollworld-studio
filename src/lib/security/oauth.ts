@@ -55,7 +55,7 @@ export function getAppBaseUrl(req?: Request): string {
 
   // In production, NEVER trust x-forwarded-host or host headers to prevent redirect_uri poisoning
   if (process.env.NODE_ENV === "production") {
-    return "https://scrollworld.studio";
+    return "https://orbitflow.space";
   }
 
   if (req) {

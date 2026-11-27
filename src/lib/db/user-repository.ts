@@ -8,6 +8,13 @@ import * as crypto from "node:crypto";
 import { prisma, isDatabaseConfigured } from "./prisma";
 import { CreditRepository } from "./credit-repository";
 import { UserRole } from "@/lib/security/auth";
+import { canonicalizeEmail } from "@/lib/security/email-hygiene";
+import {
+  clearSessionRevocationStore,
+  setUserSecurityOverride,
+  setUserSecurityOverrideAsync,
+} from "@/lib/security/session-revocation-store";
+import "@/lib/security/session-revocation-redis";
 import { AccountStatus } from "@/types/email-verification.types";
 import {
   DBUser,
@@ -34,7 +41,12 @@ export class UserRepository {
           }
           return normalized;
         }
-      } catch {}
+      } catch (err: unknown) {
+        if (process.env.NODE_ENV === "production") {
+          console.error(`[UserRepository.findById] Production DB failure for ${id}:`, err);
+          throw err;
+        }
+      }
     }
     return inMemoryUsers.get(id) || null;
   }
@@ -51,7 +63,12 @@ export class UserRepository {
           }
           return normalized;
         }
-      } catch {}
+      } catch (err: unknown) {
+        if (process.env.NODE_ENV === "production") {
+          console.error("[UserRepository.findByEmail] Production DB failure:", err);
+          throw err;
+        }
+      }
     }
     for (const u of inMemoryUsers.values()) {
       if (u.email?.toLowerCase() === normalizedEmail) return u;
@@ -71,7 +88,12 @@ export class UserRepository {
           }
           return normalized;
         }
-      } catch {}
+      } catch (err: unknown) {
+        if (process.env.NODE_ENV === "production") {
+          console.error("[UserRepository.findByStripeCustomerId] Production DB failure:", err);
+          throw err;
+        }
+      }
     }
     for (const u of inMemoryUsers.values()) {
       if (u.stripeCustomerId === stripeCustomerId) return u;
@@ -151,6 +173,10 @@ export class UserRepository {
           },
         });
         const normalized = normalizeDbUser(dbUser);
+        setUserSecurityOverride(normalized.id, {
+          status: normalized.status,
+          role: normalized.role,
+        });
         if (process.env.NODE_ENV !== "production") {
           inMemoryUsers.set(userId, normalized);
         }
@@ -184,6 +210,10 @@ export class UserRepository {
       updatedAt: new Date(),
     };
     inMemoryUsers.set(userId, user);
+    setUserSecurityOverride(user.id, {
+      status: user.status,
+      role: user.role,
+    });
 
     if (user.status === "PENDENTE") {
       await CreditRepository.initializePendingBalance(userId);
@@ -194,11 +224,57 @@ export class UserRepository {
     return user;
   }
 
+  public static async hasCanonicalEmailConflict(
+    canonicalEmail: string
+  ): Promise<boolean> {
+    const target = canonicalizeEmail(canonicalEmail);
+    if (!target) return false;
+
+    for (const u of inMemoryUsers.values()) {
+      if (u.email && canonicalizeEmail(u.email) === target) {
+        return true;
+      }
+    }
+
+    if (isDatabaseConfigured()) {
+      try {
+        const direct = await prisma.user.findUnique({
+          where: { email: target },
+          select: { id: true },
+        });
+        if (direct) return true;
+
+        const atIndex = target.lastIndexOf("@");
+        const domain = atIndex > 0 ? target.slice(atIndex + 1) : "";
+        if (domain) {
+          const domainUsers = await prisma.user.findMany({
+            where: { email: { endsWith: `@${domain}`, mode: "insensitive" } },
+            select: { email: true },
+            take: 1000,
+          });
+          if (domainUsers.some((u: { email: string | null }) => Boolean(u.email) && canonicalizeEmail(u.email!) === target)) {
+            return true;
+          }
+        }
+      } catch (err: unknown) {
+        if (process.env.NODE_ENV === "production") {
+          console.error("[UserRepository.hasCanonicalEmailConflict] Production DB failure:", err);
+          throw err;
+        }
+      }
+    }
+
+    return false;
+  }
+
   public static async updateVerificationStatus(
     userId: string,
     status: AccountStatus,
     verifiedAt: Date | null = status === "ATIVO" ? new Date() : null
   ): Promise<DBUser | null> {
+    if (!isDatabaseConfigured() && process.env.NODE_ENV === "production") {
+      throw new Error("Database not configured in production");
+    }
     if (isDatabaseConfigured()) {
       try {
         const updateData: Record<string, unknown> = {
@@ -212,12 +288,21 @@ export class UserRepository {
         });
         if (updated) {
           const normalized = normalizeDbUser(updated);
+          await setUserSecurityOverrideAsync(userId, {
+            status: normalized.status,
+            role: normalized.role,
+          });
           if (process.env.NODE_ENV !== "production") {
             inMemoryUsers.set(userId, normalized);
           }
           return normalized;
         }
-      } catch {}
+      } catch (err: unknown) {
+        if (process.env.NODE_ENV === "production") {
+          console.error(`[UserRepository.updateVerificationStatus] DB write failed for user ${userId}:`, err);
+          throw err;
+        }
+      }
     }
 
     const existing = inMemoryUsers.get(userId);
@@ -232,6 +317,7 @@ export class UserRepository {
       updatedAt: new Date(),
     };
     inMemoryUsers.set(userId, updatedUser);
+    await setUserSecurityOverrideAsync(userId, { status, role: updatedUser.role });
     return updatedUser;
   }
 
@@ -239,6 +325,9 @@ export class UserRepository {
     userId: string,
     role: UserRole
   ): Promise<DBUser | null> {
+    if (!isDatabaseConfigured() && process.env.NODE_ENV === "production") {
+      throw new Error("Database not configured in production");
+    }
     if (isDatabaseConfigured()) {
       try {
         const updated = await prisma.user.update({
@@ -247,6 +336,10 @@ export class UserRepository {
         });
         if (updated) {
           const user = normalizeDbUser(updated);
+          await setUserSecurityOverrideAsync(userId, {
+            role: user.role,
+            status: user.status,
+          });
           if (process.env.NODE_ENV !== "production") {
             inMemoryUsers.set(userId, user);
           }
@@ -273,6 +366,7 @@ export class UserRepository {
         updatedAt: new Date(),
       };
       inMemoryUsers.set(userId, newUser);
+      await setUserSecurityOverrideAsync(userId, { role, status: newUser.status });
       return newUser;
     }
 
@@ -282,6 +376,7 @@ export class UserRepository {
       updatedAt: new Date(),
     };
     inMemoryUsers.set(userId, updatedUser);
+    await setUserSecurityOverrideAsync(userId, { role, status: updatedUser.status });
     return updatedUser;
   }
 
@@ -329,6 +424,7 @@ export class UserRepository {
 
   public static clearInMemory(): void {
     inMemoryUsers.clear();
+    clearSessionRevocationStore();
   }
 }
 

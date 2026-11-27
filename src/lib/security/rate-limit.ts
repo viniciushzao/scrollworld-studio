@@ -133,9 +133,17 @@ export function getRedisConnection(): any {
       enableOfflineQueue: false,
       lazyConnect: true,
       connectTimeout: 2000,
-      retryStrategy: () => null,
+      commandTimeout: 500,
+      retryStrategy: (times: number) => (times <= 2 ? times * 200 : null),
     });
-    redisInstance.on("error", () => {});
+    redisInstance.on("error", (err: unknown) => {
+      if (process.env.NODE_ENV === "production") {
+        console.warn("[Redis] Connection warning:", err instanceof Error ? err.message : "unknown");
+      }
+    });
+    redisInstance.on("end", () => {
+      redisInstance = null;
+    });
     return redisInstance;
   } catch {
     return null;

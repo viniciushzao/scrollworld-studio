@@ -12,6 +12,7 @@ import { z } from "zod";
 import { EmailVerificationService } from "@/services/email/verification.service";
 import { BrevoWebhookPayload } from "@/types/email-verification.types";
 import { WebhookRepository } from "@/lib/db/webhook-repository";
+import { createSafeErrorResponse, redactSensitiveErrorText } from "@/lib/security/error-sanitizer";
 
 const BrevoWebhookEventSchema = z
   .object({
@@ -139,9 +140,16 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         ? `${payload.event}_${payload.id}`
         : null;
 
+      let claimedAttempts: number | undefined;
       if (eventUniqueId) {
-        const isProcessed = await WebhookRepository.isEventProcessed("brevo", eventUniqueId);
-        if (isProcessed) {
+        const claim = await WebhookRepository.recordEvent(
+          "brevo",
+          eventUniqueId,
+          payload.event,
+          payload as unknown as Record<string, unknown>
+        );
+        claimedAttempts = claim.claimedAttempts;
+        if (claim.alreadyProcessed) {
           processedResults.push({
             email: payload.email,
             status: "already_processed",
@@ -149,20 +157,45 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
           });
           continue;
         }
+        if (claim.inFlight) {
+          return NextResponse.json(
+            {
+              success: false,
+              code: "EVENT_IN_FLIGHT",
+              error: "Evento em processamento concorrente. Reenvie em breve.",
+            },
+            { status: 409 }
+          );
+        }
       }
 
-      const result = await EmailVerificationService.processBrevoWebhook(payload);
+      let result: { status: string; suppressed: boolean };
+      try {
+        result = await EmailVerificationService.processBrevoWebhook(payload);
+      } catch (processErr: unknown) {
+        if (eventUniqueId) {
+          const safeErr = redactSensitiveErrorText(
+            processErr instanceof Error ? processErr.message : String(processErr)
+          );
+          await WebhookRepository.markFailed("brevo", eventUniqueId, safeErr, claimedAttempts).catch(() => {});
+        }
+        throw processErr;
+      }
 
       if (eventUniqueId) {
         try {
-          await WebhookRepository.recordEvent({
-            provider: "brevo",
-            eventType: payload.event,
-            eventId: eventUniqueId,
-            payload: payload as unknown as Record<string, unknown>,
-            status: "PROCESSED",
-          });
-        } catch {}
+          await WebhookRepository.markProcessed("brevo", eventUniqueId);
+        } catch {
+          try {
+            await WebhookRepository.markProcessed("brevo", eventUniqueId);
+          } catch (retryErr: unknown) {
+            console.error(
+              "[POST /api/webhooks/brevo] Failed to mark event PROCESSED after retry:",
+              redactSensitiveErrorText(retryErr instanceof Error ? retryErr.message : String(retryErr))
+            );
+            throw retryErr;
+          }
+        }
       }
 
       processedResults.push({
@@ -187,16 +220,10 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       { status: 200, headers: responseHeaders }
     );
   } catch (err: unknown) {
-    const message =
-      err instanceof Error ? err.message : "Erro ao processar webhook da Brevo.";
-    return NextResponse.json(
-      {
-        success: false,
-        code: "INTERNAL_ERROR",
-        error: "Falha interna ao processar evento de webhook.",
-        message,
-      },
-      { status: 500 }
-    );
+    return createSafeErrorResponse(err, {
+      publicError: "Falha interna ao processar evento de webhook.",
+      code: "INTERNAL_ERROR",
+      logPrefix: "[POST /api/webhooks/brevo]",
+    });
   }
 }

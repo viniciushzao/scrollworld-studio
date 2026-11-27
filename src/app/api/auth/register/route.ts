@@ -6,8 +6,8 @@ import {
   UserRole,
 } from "@/lib/security/auth";
 import {
-  checkRateLimit,
-  getClientIdentifier,
+  checkRateLimitAsync,
+  getClientIp,
   createRateLimitHeaders,
   RateLimitPresets,
 } from "@/lib/security/rate-limit";
@@ -16,6 +16,12 @@ import { AccountRepository } from "@/lib/db/account-repository";
 import { CreditRepository } from "@/lib/db/credit-repository";
 import { hashPassword } from "@/lib/security/password";
 import { sanitizeUserName } from "@/lib/security/sanitize";
+import {
+  canonicalizeEmail,
+  checkPasswordHygieneForRegistration,
+  isDisposableEmailDomain,
+} from "@/lib/security/email-hygiene";
+import { createSafeErrorResponse } from "@/lib/security/error-sanitizer";
 import { EmailVerificationService } from "@/services/email/verification.service";
 import { AccountStatus } from "@/types/email-verification.types";
 
@@ -139,10 +145,10 @@ const RawRegisterPayloadSchema = z
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
   try {
-    const clientIp = getClientIdentifier(request);
+    const clientIp = getClientIp(request);
 
     // 1. Two-tier Rate Limiting Protection - Tier 1: IP flood defense (Max 15 registrations per 10m)
-    const ipCheck = await checkRateLimit(
+    const ipCheck = await checkRateLimitAsync(
       clientIp,
       RateLimitPresets.AUTH_REGISTER_IP
     );
@@ -197,10 +203,41 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const sanitizedName = sanitizeUserName(rawData.name ?? rawData.nome ?? "");
     const rawPassword = rawData.password ?? rawData.senha ?? "";
     const normalizedEmail = rawData.email.toLowerCase().trim();
+    const canonicalEmail = canonicalizeEmail(normalizedEmail);
+
+    // 3.1 Block known disposable / temporary email domains (V3.3)
+    if (isDisposableEmailDomain(normalizedEmail)) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Domínio de e-mail temporário ou descartável não é permitido.",
+          code: "DISPOSABLE_EMAIL_BLOCKED",
+        },
+        { status: 422 }
+      );
+    }
+
+    // 3.2 Reject compromised or weak sequential passwords (V5.1)
+    const passwordHygiene = checkPasswordHygieneForRegistration(
+      rawPassword,
+      normalizedEmail
+    );
+    if (passwordHygiene.weak) {
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            passwordHygiene.message ||
+            "Esta senha é muito fraca ou consta em listas públicas de vazamentos.",
+          code: "COMPROMISED_PASSWORD",
+        },
+        { status: 422 }
+      );
+    }
 
     // 4. Two-tier Rate Limiting Protection - Tier 2: Specific Account/Email target defense (Max 5 attempts per 10m)
-    const accountRateLimitKey = normalizedEmail;
-    const accountCheck = await checkRateLimit(
+    const accountRateLimitKey = canonicalEmail;
+    const accountCheck = await checkRateLimitAsync(
       accountRateLimitKey,
       RateLimitPresets.AUTH_REGISTER_ACCOUNT
     );
@@ -220,11 +257,16 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       );
     }
 
-    // 5. Duplicate Email Detection: Check if active credentials already exist
-    const existingCredentials = await AccountRepository.getCredentials(
-      normalizedEmail
+    // 5. Duplicate & Canonical Email Collision Detection (V3.2)
+    const existingCredentials =
+      (await AccountRepository.getCredentials(normalizedEmail)) ||
+      (canonicalEmail !== normalizedEmail
+        ? await AccountRepository.getCredentials(canonicalEmail)
+        : null);
+    const hasCanonicalUserCollision = await UserRepository.hasCanonicalEmailConflict(
+      canonicalEmail
     );
-    if (existingCredentials) {
+    if (existingCredentials || hasCanonicalUserCollision) {
       return NextResponse.json(
         {
           success: false,
@@ -361,13 +403,9 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       );
     }
 
-    return NextResponse.json(
-      {
-        success: false,
-        error: "Falha interna ao processar cadastro.",
-        message: process.env.NODE_ENV !== "production" ? errRecord?.message : undefined,
-      },
-      { status: 500 }
-    );
+    return createSafeErrorResponse(err, {
+      publicError: "Falha interna ao processar cadastro.",
+      logPrefix: "[POST /api/auth/register]",
+    });
   }
 }

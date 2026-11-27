@@ -83,6 +83,7 @@ function buildSecurityHeaders() {
 
 const nextConfig: NextConfig = {
   output: isProd ? "standalone" : undefined,
+  productionBrowserSourceMaps: false,
   reactStrictMode: true,
   poweredByHeader: false,
   eslint: {

@@ -38,7 +38,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       status: 200,
       headers: {
         "Content-Type": "application/json; charset=utf-8",
-        "Content-Disposition": `attachment; filename="scrollworld-data-export-${authUser.id}.json"`,
+        "Content-Disposition": `attachment; filename="orbitflow-space-data-export-${authUser.id}.json"`,
         "Cache-Control": "private, no-cache, no-store, must-revalidate",
       },
     });

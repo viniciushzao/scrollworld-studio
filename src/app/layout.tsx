@@ -30,9 +30,9 @@ const inter = Inter({
 
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000"),
-  title: "OrbitFlow Studio | 60 FPS Native • Free-Roaming Camera",
+  title: "Orbit Flow Space | 60 FPS Native • Free-Roaming Camera",
   description:
-    "OrbitFlow Studio generates continuous frame-locked 60 FPS interactive video worlds with generative AI, zero buffering, and instant scroll-driven playback.",
+    "Orbit Flow Space generates continuous frame-locked 60 FPS interactive video worlds with generative AI, zero buffering, and instant scroll-driven playback.",
 };
 
 export default function RootLayout({

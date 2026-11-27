@@ -116,7 +116,7 @@ export const ptBRDashboardAdmin: DashboardAdminTranslations = {
       apiError: "Erro na resposta da API",
       connectionError: "Falha de conexão com a API comercial",
       decisionError: "Falha ao registrar decisão",
-      badge: "Sistema Comercial Autônomo • OrbitFlow Studio",
+      badge: "Sistema Comercial Autônomo • Orbit Flow Space",
       title: "Painel Comercial Autônomo",
       subtitle: "Monitoramento em tempo real dos 5 agentes autônomos, 7 métricas oficiais e fila de aprovação.",
       backToAdmin: "Painel Admin",

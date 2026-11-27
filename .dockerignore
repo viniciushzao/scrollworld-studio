@@ -1,0 +1,19 @@
+node_modules
+.next
+.git
+.env
+.env.*
+!.env.example
+*.zip
+*.mp4
+!public/**/*.mp4
+*.key
+*.pub
+Exemplo2 ScrollWb
+graphify-out
+playwright-report
+test-results
+.agents
+.vscode
+logs
+tmp

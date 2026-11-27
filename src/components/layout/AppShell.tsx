@@ -3,7 +3,7 @@
 import React from "react";
 import Link from "next/link";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { ExternalLink, Menu, LayoutDashboard, Shield, CreditCard, UserPlus } from "lucide-react";
+import { Menu, LayoutDashboard, Shield, CreditCard, UserPlus } from "lucide-react";
 import { I18nProvider, useTranslation } from "@/lib/i18n/context";
 import { OrbitFlowIcon, OrbitFlowLogo } from "@/components/brand/OrbitFlowLogo";
 import { LanguageSwitcher } from "./LanguageSwitcher";
@@ -105,20 +105,6 @@ function MobileNav({ isAdmin }: { isAdmin: boolean }) {
                 </Link>
               </DropdownMenu.Item>
             )}
-
-            <DropdownMenu.Separator className="h-px bg-black/[0.06] dark:bg-white/[0.08] my-1" />
-
-            <DropdownMenu.Item asChild>
-              <a
-                href="https://github.com/viniciushzao/scrollworld-studio"
-                target="_blank"
-                rel="noreferrer"
-                className="flex items-center justify-between px-3 py-2 rounded-xl hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer text-[#6e6e73] dark:text-[#86868b]"
-              >
-                <span>{dict.nav.docs}</span>
-                <ExternalLink className="h-3 w-3 opacity-60" />
-              </a>
-            </DropdownMenu.Item>
           </DropdownMenu.Content>
         </DropdownMenu.Portal>
       </DropdownMenu.Root>
@@ -178,15 +164,6 @@ function Header() {
             <span className="h-1.5 w-1.5 rounded-full bg-[#2997ff] dark:bg-[#00f3ff] animate-pulse shrink-0" />
             <span>{dict.nav.s26Brand}</span>
           </Link>
-          <a
-            href="https://github.com/viniciushzao/scrollworld-studio"
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex h-7 items-center gap-1 px-2.5 2xl:px-3.5 rounded-full hover:text-[#1d1d1f] dark:hover:text-white hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition-all whitespace-nowrap shrink-0"
-          >
-            <span>{dict.nav.docs}</span>
-            <ExternalLink className="h-3 w-3 opacity-60 shrink-0" />
-          </a>
         </nav>
 
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">

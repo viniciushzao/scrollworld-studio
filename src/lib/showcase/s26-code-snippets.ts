@@ -28,7 +28,7 @@ export type S26CodeSnippetLabels = LandingTranslations["s26Showcase"]["codeSnipp
 export type S26DownloadAssetLabels = LandingTranslations["s26Showcase"]["downloads"]["assets"];
 
 const DEFAULT_SNIPPET_LABELS: S26CodeSnippetLabels = enLanding.s26Showcase.codeSnippets;
-export const DEFAULT_PUBLIC_ORIGIN = "https://scrollworld.studio";
+export const DEFAULT_PUBLIC_ORIGIN = "https://orbitflow.space";
 export const STARTER_KIT_ZIP_HREF = "/downloads/scrollworld-galaxy-s26-starter-kit.zip";
 export const STARTER_KIT_ZIP_FILENAME = "scrollworld-galaxy-s26-starter-kit.zip";
 

@@ -170,7 +170,8 @@ export class CloudflareR2Client {
         ? { buffer: typeof data === "string" ? Buffer.from(data) : Buffer.from(data) }
         : { stream: data as NodeJS.ReadableStream }),
       contentType: inferredMime,
-      cacheControl: DEFAULT_CACHE_CONTROL,
+      cacheControl: "private, no-store, max-age=0",
+      isPublic: false,
     });
     this.purgeCdnCache([key]).catch(() => {});
     return res;
@@ -228,8 +229,7 @@ export class CloudflareR2Client {
       const downloadUrl = await getSignedUrl(s3, new GetObjectCommand({ Bucket: this.bucketName, Key: cleanKey, ResponseCacheControl: "private, no-store, max-age=0" }), { expiresIn: expiresInSeconds });
       return { downloadUrl, key: cleanKey, expiresInSeconds, headers };
     } catch {
-      const cdnBase = this.getPublicCdnBase();
-      return { downloadUrl: cdnBase ? `${cdnBase}/${cleanKey}` : fallbackUrl, key: cleanKey, expiresInSeconds, headers };
+      return { downloadUrl: fallbackUrl, key: cleanKey, expiresInSeconds, headers };
     }
   }
 

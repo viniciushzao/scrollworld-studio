@@ -11,6 +11,7 @@ import {
   scanForMaliciousPolyglots,
 } from "@/lib/security/image-guardrails";
 import { CloudflareR2Client } from "@/lib/storage/r2";
+import { ProjectRepository } from "@/lib/db/project-repository";
 import { checkLocalFallbackExists, deleteLocalFallbackAsset } from "@/lib/storage/r2-local-fallback";
 import { config as middlewareConfig, middleware } from "@/middleware";
 import nextConfig from "../../../../next.config";
@@ -114,9 +115,85 @@ async function runTests(): Promise<void> {
 
     const ownerRes = await uploadGet(new NextRequest("http://localhost:3000/api/upload?key=user_alice_w92/preview_test.png", { headers: { authorization: `Bearer ${aliceToken}` } }));
     assert(
-      ownerRes.status === 200 && ownerRes.headers.get("X-Content-Type-Options") === "nosniff" && ownerRes.headers.get("Cross-Origin-Resource-Policy") === "cross-origin",
-      "GET /api/upload serves owner asset with security headers"
+      ownerRes.status === 200 &&
+        ownerRes.headers.get("X-Content-Type-Options") === "nosniff" &&
+        ownerRes.headers.get("Cross-Origin-Resource-Policy") === "cross-origin" &&
+        ownerRes.headers.get("Cache-Control") === "private, no-store, max-age=0" &&
+        ownerRes.headers.get("Vary") === "Cookie, Authorization",
+      "GET /api/upload serves private owner asset with nosniff, private no-store, and Vary headers"
     );
+    assert(
+      unauthRes.headers.get("Cache-Control") === "private, no-store, max-age=0" &&
+        crossTenantRes.headers.get("Vary") === "Cookie, Authorization",
+      "GET /api/upload attaches private no-store and Vary headers on 401/403 responses"
+    );
+
+    // 1b. Cross-tenant public poster spoofing blocked vs owner public poster allowed with short cache
+    const alicePosterName = "upload_1795000000_abcdef12.png";
+    const alicePosterKey = `user_alice_w92/${alicePosterName}`;
+    fs.writeFileSync(path.join(aliceDir, alicePosterName), pngBytes);
+    const makeBrand = (name: string) => ({
+      name,
+      primaryColor: "#000000",
+      secondaryColor: "#111111",
+      accentColor: "#ffffff",
+      typography: "Inter",
+      keywords: ["test"],
+    });
+    const makeScene = (stillPosterUrl: string) => ({
+      order: 0,
+      title: "S1",
+      prompt: "p",
+      cameraMovement: "forward-dive" as const,
+      diveScrollPx: 1200,
+      lingerFactor: 0.3,
+      duration: 4,
+      tags: [],
+      stillPosterUrl,
+    });
+    const bobSpoofProj = await ProjectRepository.create(
+      {
+        title: "Bob Spoof Public Project",
+        artStyle: "minimalist-apple",
+        aspectRatio: "16:9",
+        cameraMotion: "forward-dive",
+        dampingFactor: 0.08,
+        lingerFactor: 0.3,
+        scrollSensitivity: 1.0,
+        enableAudio: false,
+        brand: makeBrand("Bob"),
+        scenes: [makeScene(`/api/upload?key=${encodeURIComponent(alicePosterKey)}`)],
+      },
+      "bob_w92"
+    );
+    await ProjectRepository.update(bobSpoofProj.id, { isPublic: true }, "bob_w92");
+    const spoofPosterRes = await uploadGet(new NextRequest(`http://localhost:3000/api/upload?key=${encodeURIComponent(alicePosterKey)}`));
+    assert(spoofPosterRes.status === 401, "GET /api/upload blocks cross-tenant public poster spoofing with 401");
+
+    const alicePubProj = await ProjectRepository.create(
+      {
+        title: "Alice Public Project",
+        artStyle: "minimalist-apple",
+        aspectRatio: "16:9",
+        cameraMotion: "forward-dive",
+        dampingFactor: 0.08,
+        lingerFactor: 0.3,
+        scrollSensitivity: 1.0,
+        enableAudio: false,
+        brand: makeBrand("Alice"),
+        scenes: [makeScene(`/api/upload?key=${encodeURIComponent(alicePosterKey)}`)],
+      },
+      "alice_w92"
+    );
+    await ProjectRepository.update(alicePubProj.id, { isPublic: true }, "alice_w92");
+    const validPubPosterRes = await uploadGet(new NextRequest(`http://localhost:3000/api/upload?key=${encodeURIComponent(alicePosterKey)}`));
+    assert(
+      validPubPosterRes.status === 200 &&
+        validPubPosterRes.headers.get("Cache-Control") === "public, max-age=60, s-maxage=300, must-revalidate",
+      "GET /api/upload serves owner public poster with revocable short Cache-Control"
+    );
+    await ProjectRepository.delete(bobSpoofProj.id, "bob_w92").catch(() => {});
+    await ProjectRepository.delete(alicePubProj.id, "alice_w92").catch(() => {});
 
     const rangeRes = await uploadGet(new NextRequest("http://localhost:3000/api/upload?key=user_alice_w92/preview_test.png", { headers: { authorization: `Bearer ${aliceToken}`, range: "bytes=0-7" } }));
     assert(rangeRes.status === 206 && rangeRes.headers.get("Content-Range") === `bytes 0-7/${pngBytes.length}`, "GET /api/upload supports HTTP 206 Range streaming");

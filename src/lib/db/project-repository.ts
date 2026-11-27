@@ -417,6 +417,117 @@ export class ProjectRepository {
     return updatedScene;
   }
 
+  /**
+   * Lightweight 4-column lookup for media ACL checks (avoids 4-table joins during HTTP 206 video scrubbing).
+   */
+  static async findMediaAccessMeta(
+    idOrSlug: string
+  ): Promise<{ id: string; slug: string; isPublic: boolean; userId: string | null } | null> {
+    if (!idOrSlug) return null;
+
+    if (isDatabaseConfigured()) {
+      try {
+        const row = await prisma.project.findFirst({
+          where: { OR: [{ id: idOrSlug }, { slug: idOrSlug }] },
+          select: { id: true, slug: true, isPublic: true, userId: true },
+        });
+        if (row) {
+          return {
+            id: row.id,
+            slug: row.slug,
+            isPublic: row.isPublic === true,
+            userId: row.userId || null,
+          };
+        }
+        if (process.env.NODE_ENV === "production") {
+          return null;
+        }
+      } catch (err: unknown) {
+        if (process.env.NODE_ENV === "production") {
+          console.error("[ProjectRepository.findMediaAccessMeta] Production DB failure:", err);
+          return null;
+        }
+      }
+    }
+
+    const cached = memoryProjects.get(idOrSlug);
+    if (cached) {
+      return {
+        id: cached.id,
+        slug: cached.slug,
+        isPublic: cached.isPublic === true,
+        userId: cached.userId || null,
+      };
+    }
+    return null;
+  }
+
+  /**
+   * Checks whether a user-uploaded poster asset is referenced by a published public project
+   * owned by the same tenant (prevents cross-tenant poster spoofing).
+   */
+  static async isAssetReferencedByPublicProject(cleanKey: string): Promise<boolean> {
+    if (!cleanKey) return false;
+    const ownerMatch = cleanKey.match(/^user_([a-zA-Z0-9_-]+)\//);
+    const ownerId = ownerMatch ? ownerMatch[1] : null;
+    const encodedKey = encodeURIComponent(cleanKey);
+    const candidates = [
+      cleanKey,
+      `/api/upload?key=${cleanKey}`,
+      `/api/upload?key=${encodedKey}`,
+    ];
+    const rawCdn = (process.env.R2_PUBLIC_DOMAIN || process.env.R2_PUBLIC_URL || "").trim().replace(/\/+$/, "");
+    if (rawCdn) {
+      const cdnBase = /^https?:\/\//i.test(rawCdn) ? rawCdn : `https://${rawCdn}`;
+      candidates.push(`${cdnBase}/${cleanKey}`);
+    }
+
+    if (isDatabaseConfigured()) {
+      try {
+        const match = await prisma.scene.findFirst({
+          where: {
+            project: ownerId ? { isPublic: true, userId: ownerId } : { isPublic: true },
+            OR: [
+              { stillPosterUrl: { in: candidates } },
+              { firstFramePosterUrl: { in: candidates } },
+              { lastFramePosterUrl: { in: candidates } },
+              { knockoutUrl: { in: candidates } },
+            ],
+          },
+          select: { id: true },
+        });
+        if (match) return true;
+        if (process.env.NODE_ENV === "production") {
+          return false;
+        }
+      } catch (err: unknown) {
+        if (process.env.NODE_ENV === "production") {
+          console.error("[ProjectRepository.isAssetReferencedByPublicProject] Production DB failure:", err);
+          return false;
+        }
+      }
+    }
+
+    const candidateSet = new Set(candidates);
+    for (const proj of memoryProjects.values()) {
+      if (proj.isPublic !== true) continue;
+      if (ownerId && proj.userId !== ownerId) continue;
+      if (
+        proj.scenes.some(
+          (s) =>
+            (s.stillPosterUrl && candidateSet.has(s.stillPosterUrl)) ||
+            (s.firstFramePosterUrl && candidateSet.has(s.firstFramePosterUrl)) ||
+            (s.lastFramePosterUrl && candidateSet.has(s.lastFramePosterUrl)) ||
+            (s.knockoutUrl && candidateSet.has(s.knockoutUrl))
+        )
+      ) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
   static clearInMemory(): void {
     memoryProjects.clear();
     memoryClips.clear();

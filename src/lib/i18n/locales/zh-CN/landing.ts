@@ -10,7 +10,7 @@ export const zhCNLanding: LandingTranslations = {
     ctaPrimary: "启动 Studio IDE",
     ctaSecondary: "查看 Galaxy S26 Ultra 案例",
     selectWorld: "交互式展厅",
-    architectureTitle: "OrbitFlow Studio 如何构建这些空间世界。",
+    architectureTitle: "Orbit Flow Space 如何构建这些空间世界。",
     architectureSubtitle: "我们将世界前沿的 AI 模型与毫米级精度的视频转码管线深度融合。",
     chapter0TitleStart: "滚动驱动视频。",
     chapter0TitleHighlight: "原生 60 FPS，零缓冲。",
@@ -40,7 +40,7 @@ export const zhCNLanding: LandingTranslations = {
     chapter3TitleHighlight: "即刻接入您的商店或 SaaS。",
     chapter3Desc: "用照片级空间体验替代静态网页。Google PageSpeed 评分 98，完美兼容 Shopify、Webflow、WordPress、React 和 Next.js。",
     ctaViewEmbedCode: "查看嵌入代码",
-    finalCtaBadge: "ORBITFLOW STUDIO • 打造下一个空间世界",
+    finalCtaBadge: "ORBIT FLOW SPACE • 打造下一个空间世界",
     finalCtaTitle: "准备好将您的产品变为可漫游的空间世界了吗？",
     finalCtaDesc: "无需编写 3D 代码，几分钟即可生成照片级体验之旅。我们的生成式 AI 与 60 FPS 引擎为您包揽全部底层技术复杂度。",
     finalCtaPrimary: "在 Studio 创建我的第一个世界",
@@ -53,8 +53,8 @@ export const zhCNLanding: LandingTranslations = {
       moreRetention: { value: "3.2x", label: "更高用户留存", sub: "访客在页面的平均停留时长" },
       googlePageSpeed: { value: "98 分", label: "Google PageSpeed", sub: "零累积布局偏移 (CLS = 0)" },
     },
-    pipelineTag: "ORBITFLOW STUDIO 生产管线",
-    pipelineTitle: "OrbitFlow Studio 如何构建这些空间世界。",
+    pipelineTag: "ORBIT FLOW SPACE 生产管线",
+    pipelineTitle: "Orbit Flow Space 如何构建这些空间世界。",
     pipelineSubtitle: "我们将世界前沿的 AI 模型与毫米级精度的视频转码管线深度融合。",
     cards: {
       gemini: {
@@ -79,10 +79,10 @@ export const zhCNLanding: LandingTranslations = {
       },
     },
     comparisonTag: "核心竞争优势",
-    comparisonTitle: "为何 OrbitFlow Studio 全面超越传统 WebGL 3D。",
-    comparisonSubtitle: "开发者与品牌长期饱受 80MB Three.js 模型在移动端卡顿的困扰，OrbitFlow Studio 从底层彻底根除这一难题。",
+    comparisonTitle: "为何 Orbit Flow Space 全面超越传统 WebGL 3D。",
+    comparisonSubtitle: "开发者与品牌长期饱受 80MB Three.js 模型在移动端卡顿的困扰，Orbit Flow Space 从底层彻底根除这一难题。",
     tableHeaderCriteria: "工程指标",
-    tableHeaderOrbitFlow: "OrbitFlow Studio",
+    tableHeaderOrbitFlow: "Orbit Flow Space",
     tableHeaderWebgl: "Three.js / WebGL 3D",
     comparisonRows: {
       downloadWeight: { criteria: "下载体积", sw: "~ 2.1 MB (GOP 8 视频)", other: "40 MB 至 120 MB (GLTF + 贴图)" },
@@ -112,7 +112,7 @@ export const zhCNLanding: LandingTranslations = {
         stepPill: "第 1 阶段：首秒瞬时吸引",
         title: "捕获 100% 注意力。",
         titleHighlight: "零转化流失。",
-        description: "传统静态页面在前 3 秒会流失超过 70% 的访客。OrbitFlow Studio 将用户的滚动操作转化为 60 FPS 电影级交互旅程，瞬间锁住注意力。",
+        description: "传统静态页面在前 3 秒会流失超过 70% 的访客。Orbit Flow Space 将用户的滚动操作转化为 60 FPS 电影级交互旅程，瞬间锁住注意力。",
         metricBadge: "互动度",
         metricValue: "+340%",
         metricLabel: "首页平均停留时长显著提升",
@@ -232,7 +232,7 @@ export const zhCNLanding: LandingTranslations = {
     deconstruction: {
       badge: "体验背后的工程架构",
       title: "您刚刚畅游了一个由 AI 生成的空间世界。",
-      subtitle: "了解生成式 AI 与 OrbitFlow Studio 60 FPS 引擎如何在数分钟内构建这一交互体验。",
+      subtitle: "了解生成式 AI 与 Orbit Flow Space 60 FPS 引擎如何在数分钟内构建这一交互体验。",
       cards: [
         { step: "1. 生成式视频 AI", title: "一镜到底无切镜航拍", desc: "ByteDance Seedance 2.0 模型以 1080p 分辨率绕机身生成物理级连续镜头轨迹，毫无割裂感。", meta: "模型：dreamina-seedance-2-0 (真实渲染)" },
         { step: "2. 媒体工程优化", title: "GOP 8 关键帧转码", desc: "每 8 帧强制对齐关键帧 (-g 8)，确保 GPU 可在 16ms 内瞬时定位任意一帧。", meta: "体积：2.10 MB • 响应：< 16ms" },
@@ -240,9 +240,9 @@ export const zhCNLanding: LandingTranslations = {
       ],
     },
     comparison: {
-      title: "OrbitFlow Studio 对比传统 WebGL 3D",
+      title: "Orbit Flow Space 对比传统 WebGL 3D",
       headerCriteria: "评估维度",
-      headerOrbitFlow: "OrbitFlow Studio",
+      headerOrbitFlow: "Orbit Flow Space",
       headerWebgl: "WebGL 3D",
       rows: {
         download: { criteria: "下载体积", sw: "~ 2.1 MB", other: "40-120 MB" },
@@ -280,7 +280,7 @@ export const zhCNLanding: LandingTranslations = {
       },
     },
     codeSnippets: {
-      webComponentComment1: "1. 加载 OrbitFlow Studio 官方 Web Component（<scroll-world> / <orbit-flow> 标签）",
+      webComponentComment1: "1. 加载 Orbit Flow Space 官方 Web Component（<scroll-world> / <orbit-flow> 标签）",
       webComponentComment2: "2. 粘贴支持 RAM Blob 预加载 (prefer-blob) 与桌面/移动端切换的自定义标签",
       sceneSubtitle: "航空级五级钛金属",
       sceneDesc: "零 B 帧无切镜 60 FPS 流畅擦除。",

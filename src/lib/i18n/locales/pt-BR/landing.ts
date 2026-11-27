@@ -10,7 +10,7 @@ export const ptBRLanding: LandingTranslations = {
     ctaPrimary: "Abrir Studio IDE",
     ctaSecondary: "Ver Demonstração Galaxy S26 Ultra",
     selectWorld: "Vitrine Interativa",
-    architectureTitle: "Como o OrbitFlow Studio Constrói Esses Mundos.",
+    architectureTitle: "Como o Orbit Flow Space Constrói Esses Mundos.",
     architectureSubtitle: "Combinamos os modelos de IA mais avançados do mundo com uma pipeline de transcodificação de vídeo com precisão milimétrica.",
     chapter0TitleStart: "Vídeo Navegado por Scroll.",
     chapter0TitleHighlight: "60 FPS Nativo. Zero Buffering.",
@@ -40,7 +40,7 @@ export const ptBRLanding: LandingTranslations = {
     chapter3TitleHighlight: "Pronto para a Sua Loja ou SaaS.",
     chapter3Desc: "Substitua páginas estáticas por experiências espaciais fotorrealistas. Nota 98 no Google PageSpeed, compatível com Shopify, Webflow, WordPress, React e Next.js.",
     ctaViewEmbedCode: "Ver Código de Embed",
-    finalCtaBadge: "ORBITFLOW STUDIO • CRIE O PRÓXIMO MUNDO",
+    finalCtaBadge: "ORBIT FLOW SPACE • CRIE O PRÓXIMO MUNDO",
     finalCtaTitle: "Pronto para transformar seu produto em um mundo navegável?",
     finalCtaDesc: "Crie jornadas fotorrealistas em minutos sem digitar código 3D. Nossa inteligência artificial generativa e nosso motor de 60 FPS cuidam de toda a complexidade técnica.",
     finalCtaPrimary: "Criar Meu Primeiro Mundo no Studio",
@@ -53,8 +53,8 @@ export const ptBRLanding: LandingTranslations = {
       moreRetention: { value: "3.2x", label: "Mais Retenção", sub: "Tempo médio de permanência dos usuários" },
       googlePageSpeed: { value: "Nota 98", label: "Google PageSpeed", sub: "Zero Cumulative Layout Shift (CLS = 0)" },
     },
-    pipelineTag: "PIPELINE ORBITFLOW STUDIO",
-    pipelineTitle: "Como o OrbitFlow Studio Constrói Esses Mundos.",
+    pipelineTag: "PIPELINE ORBIT FLOW SPACE",
+    pipelineTitle: "Como o Orbit Flow Space Constrói Esses Mundos.",
     pipelineSubtitle: "Combinamos os modelos de IA mais avançados do mundo com uma pipeline de transcodificação de vídeo com precisão milimétrica.",
     cards: {
       gemini: {
@@ -79,10 +79,10 @@ export const ptBRLanding: LandingTranslations = {
       },
     },
     comparisonTag: "VANTAGEM COMPETITIVA",
-    comparisonTitle: "Por Que o OrbitFlow Studio Supera o 3D WebGL Tradicional.",
-    comparisonSubtitle: "Desenvolvedores e marcas costumam sofrer com modelos Three.js de 80MB que travam em celulares. O OrbitFlow Studio resolve isso na raiz.",
+    comparisonTitle: "Por Que o Orbit Flow Space Supera o 3D WebGL Tradicional.",
+    comparisonSubtitle: "Desenvolvedores e marcas costumam sofrer com modelos Three.js de 80MB que travam em celulares. O Orbit Flow Space resolve isso na raiz.",
     tableHeaderCriteria: "Critério de Engenharia",
-    tableHeaderOrbitFlow: "OrbitFlow Studio",
+    tableHeaderOrbitFlow: "Orbit Flow Space",
     tableHeaderWebgl: "Three.js / WebGL 3D",
     comparisonRows: {
       downloadWeight: { criteria: "Peso do Download", sw: "~ 2.1 MB (Vídeo GOP 8)", other: "40 MB a 120 MB (GLTF + Texturas)" },
@@ -112,7 +112,7 @@ export const ptBRLanding: LandingTranslations = {
         stepPill: "Etapa 1: Atração Instantânea no Primeiro Segundo",
         title: "Capture 100% da Atenção.",
         titleHighlight: "Zero Queda de Conversão.",
-        description: "Páginas estáticas convencionais perdem mais de 70% dos visitantes nos primeiros 3 segundos. O OrbitFlow Studio transforma a rolagem do usuário em uma experiência cinematográfica interativa a 60 FPS com retenção imediata.",
+        description: "Páginas estáticas convencionais perdem mais de 70% dos visitantes nos primeiros 3 segundos. O Orbit Flow Space transforma a rolagem do usuário em uma experiência cinematográfica interativa a 60 FPS com retenção imediata.",
         metricBadge: "Engajamento",
         metricValue: "+340%",
         metricLabel: "Aumento no tempo de permanência na página inicial",
@@ -232,7 +232,7 @@ export const ptBRLanding: LandingTranslations = {
     deconstruction: {
       badge: "Arquitetura por Trás da Experiência",
       title: "Você navegou por um mundo espacial gerado por IA.",
-      subtitle: "Veja como a IA generativa e o motor de 60 FPS do OrbitFlow Studio criaram a experiência em minutos.",
+      subtitle: "Veja como a IA generativa e o motor de 60 FPS do Orbit Flow Space criaram a experiência em minutos.",
       cards: [
         { step: "1. IA Generativa de Vídeo", title: "Voo Contínuo Sem Cortes", desc: "O modelo ByteDance Seedance 2.0 gerou a trajetória física da câmera ao redor do celular em 1080p sem cortes.", meta: "Modelo: dreamina-seedance-2-0 (Render Real)" },
         { step: "2. Engenharia de Mídia", title: "Transcodificação GOP 8", desc: "Alinhamento de quadros-chave a cada 8 frames (-g 8). Permite que a GPU busque qualquer frame em < 16ms.", meta: "Tamanho: 2.10 MB • Resposta: < 16ms" },
@@ -240,9 +240,9 @@ export const ptBRLanding: LandingTranslations = {
       ],
     },
     comparison: {
-      title: "OrbitFlow Studio vs 3D WebGL Tradicional",
+      title: "Orbit Flow Space vs 3D WebGL Tradicional",
       headerCriteria: "Critério",
-      headerOrbitFlow: "OrbitFlow Studio",
+      headerOrbitFlow: "Orbit Flow Space",
       headerWebgl: "WebGL 3D",
       rows: {
         download: { criteria: "Download", sw: "~ 2.1 MB", other: "40-120 MB" },
@@ -280,7 +280,7 @@ export const ptBRLanding: LandingTranslations = {
       },
     },
     codeSnippets: {
-      webComponentComment1: "1. Carregue o Web Component oficial do OrbitFlow Studio (tag <scroll-world> / <orbit-flow>)",
+      webComponentComment1: "1. Carregue o Web Component oficial do Orbit Flow Space (tag <scroll-world> / <orbit-flow>)",
       webComponentComment2: "2. Cole a tag customizada com preload em Blob (prefer-blob) e troca desktop/mobile",
       sceneSubtitle: "Titânio Aeroespacial Grau 5",
       sceneDesc: "Scrubbing 60 FPS sem cortes com B-frames zero.",

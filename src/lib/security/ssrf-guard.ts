@@ -181,7 +181,7 @@ function pinnedRequest(
     };
 
     const headers: Record<string, string> = {
-      "User-Agent": "ScrollWorld-Studio-Bot/1.0 (+https://scrollworld.studio/bot-info)",
+      "User-Agent": "OrbitFlow-Space-Bot/1.0 (+https://orbitflow.space/bot-info)",
       Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
       Host: url.host,
     };

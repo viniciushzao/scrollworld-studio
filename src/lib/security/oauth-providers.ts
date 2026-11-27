@@ -225,7 +225,7 @@ export async function fetchGithubProfile(
       headers: {
         Authorization: `Bearer ${accessToken}`,
         Accept: "application/vnd.github+json",
-        "User-Agent": "ScrollWorld-Studio-Auth",
+        "User-Agent": "OrbitFlow-Space-Auth",
       },
     });
     const userData = await userRes.json();
@@ -240,7 +240,7 @@ export async function fetchGithubProfile(
       headers: {
         Authorization: `Bearer ${accessToken}`,
         Accept: "application/vnd.github+json",
-        "User-Agent": "ScrollWorld-Studio-Auth",
+        "User-Agent": "OrbitFlow-Space-Auth",
       },
     });
 

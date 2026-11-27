@@ -116,7 +116,7 @@ export const enDashboardAdmin: DashboardAdminTranslations = {
       apiError: "API response error",
       connectionError: "Connection failed to commercial API",
       decisionError: "Failed to record decision",
-      badge: "Autonomous Commercial System • OrbitFlow Studio",
+      badge: "Autonomous Commercial System • Orbit Flow Space",
       title: "Autonomous Commercial Dashboard",
       subtitle: "Real-time monitoring of the 5 autonomous agents, 7 official metrics, and approval queue.",
       backToAdmin: "Admin Panel",

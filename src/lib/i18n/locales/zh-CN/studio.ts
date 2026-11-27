@@ -171,7 +171,7 @@ export const zhCNStudio: StudioTranslations = {
     generateButton: "生成 OrbitFlow 世界 (6秒预览)",
     generatingButton: "正在执行生产管线...",
     pipelineActive: "生成管线正在运行",
-    modalTitle: "新建 OrbitFlow Studio 世界",
+    modalTitle: "新建 Orbit Flow Space 世界",
     stepIndicator: "第 {step} 步 / 共 4 步 • {stepName}",
     stepNames: { creativeVision: "创意构想", artStyle: "艺术风格", cameraMotion: "镜头运镜", generation: "管线生成" },
     step1UploadBadge: "自定义图片序列上传",

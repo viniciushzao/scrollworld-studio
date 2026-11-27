@@ -171,7 +171,7 @@ export const ptBRStudio: StudioTranslations = {
     generateButton: "Gerar Mundo OrbitFlow (6s Previz)",
     generatingButton: "Executando Pipeline de Geração...",
     pipelineActive: "PIPELINE DE GERAÇÃO EM ANDAMENTO",
-    modalTitle: "Novo Mundo OrbitFlow Studio",
+    modalTitle: "Novo Mundo Orbit Flow Space",
     stepIndicator: "Etapa {step} de 4 • {stepName}",
     stepNames: { creativeVision: "visao_criativa", artStyle: "estilo_visual", cameraMotion: "movimento_camera", generation: "geracao" },
     step1UploadBadge: "Upload de Imagens Próprias",

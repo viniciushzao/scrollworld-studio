@@ -9,6 +9,10 @@
  */
 
 import { AuthUser, UserRole } from "./rbac";
+import {
+  getUserSecurityOverrideAsync,
+  isTokenSignatureRevokedAsync,
+} from "./session-revocation-store";
 
 function getWebCrypto(): Crypto {
   return globalThis.crypto;
@@ -233,6 +237,11 @@ export async function verifyAuthToken(
 
   // Strictly enforce 3-part HS256 JWT verification via verifyJwtHs256
   const secret = authSecret || getAuthSecret();
+  const tokenParts = cleanToken.split(".");
+  if (tokenParts.length === 3 && (await isTokenSignatureRevokedAsync(tokenParts[2]))) {
+    return null;
+  }
+
   const result = await verifyJwtHs256<Record<string, unknown>>(cleanToken, secret);
 
   if (!result.valid || !result.payload) {
@@ -250,24 +259,36 @@ export async function verifyAuthToken(
 
   if (!userId) return null;
 
+  const userIdStr = String(userId);
+  const override = await getUserSecurityOverrideAsync(userIdStr);
+  const iatSec = typeof decodedPayload.iat === "number" ? decodedPayload.iat : 0;
+  const revokedBeforeSec = override?.revokedBeforeMs
+    ? Math.floor(override.revokedBeforeMs / 1000)
+    : 0;
+  if (revokedBeforeSec > 0 && (iatSec <= 0 || iatSec < revokedBeforeSec)) {
+    return null;
+  }
+
   const rawRole = (decodedPayload.role || "CREATOR").toString().toUpperCase();
-  const role: UserRole = ["GUEST", "CREATOR", "PRO", "ADMIN"].includes(rawRole)
+  const baseRole: UserRole = ["GUEST", "CREATOR", "PRO", "ADMIN"].includes(rawRole)
     ? (rawRole as UserRole)
     : "CREATOR";
+  const role: UserRole = override?.role ?? baseRole;
 
   const rawStatus = decodedPayload.status ? String(decodedPayload.status).toUpperCase() : undefined;
-  const status: "PENDENTE" | "ATIVO" | "BLOQUEADO" | undefined =
+  const baseStatus: "PENDENTE" | "ATIVO" | "BLOQUEADO" | undefined =
     rawStatus === "PENDENTE" || rawStatus === "ATIVO" || rawStatus === "BLOQUEADO"
       ? (rawStatus as "PENDENTE" | "ATIVO" | "BLOQUEADO")
       : undefined;
+  const status = override?.status ?? baseStatus;
 
   return {
-    id: String(userId),
+    id: userIdStr,
     email: emailStr,
     name: nameStr,
     role,
     ...(status ? { status } : {}),
-    isAnonymous: role === "GUEST" || String(userId).startsWith("guest_"),
+    isAnonymous: role === "GUEST" || userIdStr.startsWith("guest_"),
   };
 }
 
@@ -290,7 +311,10 @@ export async function createAuthToken(
     alg: "HS256",
     typ: "JWT",
   };
-  const exp = Math.floor(Date.now() / 1000) + expiresInSeconds;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const exp = nowSec + expiresInSeconds;
+  const jtiBytes = new Uint8Array(12);
+  getWebCrypto().getRandomValues(jtiBytes);
   const payload = {
     sub: user.id,
     id: user.id,
@@ -298,6 +322,8 @@ export async function createAuthToken(
     name: user.name || undefined,
     role: user.role,
     ...(user.status ? { status: user.status } : {}),
+    iat: nowSec,
+    jti: base64UrlEncodeBytes(jtiBytes),
     exp,
   };
 

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
 export const metadata: Metadata = {
-  title: "Page Disabled | OrbitFlow Studio",
+  title: "Page Disabled | Orbit Flow Space",
   description: "This legacy example route is disabled. Explore the official showcase on the home page.",
   robots: {
     index: false,

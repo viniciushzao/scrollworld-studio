@@ -185,7 +185,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 
   if (!project) {
     return {
-      title: "Experience Not Found — OrbitFlow Studio",
+      title: "Experience Not Found — Orbit Flow Space",
       description: "The requested interactive spatial scroll project was not found.",
     };
   }
@@ -197,12 +197,12 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
     "/generated/stills/samsung_s26_scene1_start.png";
 
   return {
-    title: `${project.title} — OrbitFlow Studio 60 FPS Preview`,
+    title: `${project.title} — Orbit Flow Space 60 FPS Preview`,
     description:
       project.description ||
-      "Ultra-smooth 60 FPS hardware-accelerated video scroll world created with OrbitFlow Studio.",
+      "Ultra-smooth 60 FPS hardware-accelerated video scroll world created with Orbit Flow Space.",
     openGraph: {
-      title: `${project.title} — OrbitFlow Studio Preview`,
+      title: `${project.title} — Orbit Flow Space Preview`,
       description: project.description || "Continuous spatial scroll experience",
       images: [
         {
@@ -215,7 +215,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
     },
     twitter: {
       card: "summary_large_image",
-      title: `${project.title} — OrbitFlow Studio Preview`,
+      title: `${project.title} — Orbit Flow Space Preview`,
       description: project.description || "Continuous spatial scroll experience",
       images: [posterImage],
     },

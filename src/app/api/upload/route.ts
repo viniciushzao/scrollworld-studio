@@ -1,5 +1,6 @@
 import { handleDirectUploadPut } from "@/lib/storage/upload-put-handler";
 import { r2Client, sanitizeStorageKey } from "@/lib/storage/r2";
+import { ProjectRepository } from "@/lib/db/repository";
 import { NextRequest, NextResponse } from "next/server";
 import * as path from "path";
 import * as crypto from "crypto";
@@ -13,6 +14,7 @@ import {
 } from "@/lib/security/image-guardrails";
 import {
   AuthUser,
+  authenticateUserFromRequest,
   extractTokenFromRequest,
   getAuthenticatedUser,
   hasPermission,
@@ -21,11 +23,17 @@ import {
 import { checkRateLimit, getClientIdentifier, createRateLimitHeaders } from "@/lib/security/rate-limit";
 
 async function resolveUploadAuthUser(request: NextRequest): Promise<AuthUser | null> {
-  const fromHeaders = getAuthenticatedUser(request.headers);
-  if (fromHeaders && fromHeaders.role !== "GUEST") return fromHeaders;
+  const verified = await authenticateUserFromRequest(request.headers, request.cookies);
+  if (verified) return verified;
   const token = extractTokenFromRequest(request.headers, request.cookies);
-  if (token) return verifyAuthToken(token);
-  return fromHeaders;
+  if (token) {
+    const rawVerified = await verifyAuthToken(token);
+    if (rawVerified?.status === "BLOQUEADO") {
+      return rawVerified;
+    }
+  }
+  const fromHeaders = getAuthenticatedUser(request.headers);
+  return fromHeaders?.role === "GUEST" ? fromHeaders : null;
 }
 
 function sanitizeInternalErrorMessage(err: unknown, fallback: string): string {
@@ -47,6 +55,13 @@ function jsonError(
   );
 }
 
+const PRIVATE_NO_STORE_HEADERS: Record<string, string> = {
+  "Cache-Control": "private, no-store, max-age=0",
+  Vary: "Cookie, Authorization",
+};
+
+const PUBLIC_ACL_CACHE_CONTROL = "public, max-age=60, s-maxage=300, must-revalidate";
+
 export async function GET(request: NextRequest) {
   try {
     const rawKey = request.nextUrl.searchParams.get("key");
@@ -61,39 +76,132 @@ export async function GET(request: NextRequest) {
 
     const authUser = await resolveUploadAuthUser(request);
 
-    // Allow public access to project assets, demos, generated videos, and hashed upload images
-    const isHashedUploadMedia =
-      /^user_[a-zA-Z0-9_-]+\/upload_\d+_[a-f0-9]{6,}\.(jpg|jpeg|png|webp)$/i.test(cleanKey);
-    const isPublicMedia =
-      cleanKey.startsWith("projects/") ||
-      cleanKey.startsWith("demos/") ||
-      cleanKey.startsWith("generated/") ||
-      cleanKey.startsWith("public/") ||
-      isHashedUploadMedia;
-
-    if (!isPublicMedia) {
-      if (!authUser || authUser.role === "GUEST") {
-        return jsonError("Unauthorized", 401, { code: "AUTH_REQUIRED" });
-      }
-
-      if (authUser.status === "BLOQUEADO" || authUser.status === "PENDENTE") {
-        return jsonError("Forbidden", 403, {
-          code: authUser.status === "BLOQUEADO" ? "ACCOUNT_BLOCKED" : "EMAIL_NOT_VERIFIED",
-        });
-      }
-
-      const isTenantAllowed =
-        authUser.role === "ADMIN" ||
-        cleanKey.startsWith(`user_${authUser.id}/`);
-      if (!isTenantAllowed) {
-        return jsonError("Forbidden", 403, {
-          code: "TENANT_ISOLATION_VIOLATION",
-          message: `Access denied for key outside user_${authUser.id}/`,
-        });
+    if (!authUser || authUser.role === "GUEST") {
+      const clientId = getClientIdentifier(request);
+      const anonLimit = await checkRateLimit(clientId, {
+        maxRequests: 120,
+        windowSeconds: 60,
+        prefix: "rl:upload-get-anon",
+      });
+      if (!anonLimit.success) {
+        return jsonError(
+          "Too many requests",
+          429,
+          { code: "RATE_LIMITED" },
+          { ...PRIVATE_NO_STORE_HEADERS, ...createRateLimitHeaders(anonLimit) }
+        );
       }
     }
 
-    return await r2Client.serveMediaRangeResponse(cleanKey, request.headers.get("range"));
+    // Public showcase & static asset prefixes
+    const isAlwaysPublicMedia =
+      cleanKey.startsWith("demos/") ||
+      cleanKey.startsWith("generated/") ||
+      cleanKey.startsWith("public/");
+    let isPublicAsset = isAlwaysPublicMedia;
+
+    if (!isAlwaysPublicMedia) {
+      if (cleanKey.startsWith("projects/")) {
+        const projectId = cleanKey.split("/")[1] || "";
+        const projectMeta = projectId
+          ? await ProjectRepository.findMediaAccessMeta(projectId)
+          : null;
+        const isPublicProject =
+          projectId === "samsung-s26-ultra" ||
+          projectMeta?.slug === "samsung-s26-ultra" ||
+          projectMeta?.isPublic === true;
+
+        if (isPublicProject) {
+          isPublicAsset = true;
+        } else {
+          if (!authUser || authUser.role === "GUEST") {
+            return jsonError("Unauthorized", 401, { code: "AUTH_REQUIRED" }, PRIVATE_NO_STORE_HEADERS);
+          }
+          if (authUser.status === "BLOQUEADO" || authUser.status === "PENDENTE") {
+            return jsonError(
+              "Forbidden",
+              403,
+              { code: authUser.status === "BLOQUEADO" ? "ACCOUNT_BLOCKED" : "EMAIL_NOT_VERIFIED" },
+              PRIVATE_NO_STORE_HEADERS
+            );
+          }
+          const isOwnerOrAdmin =
+            authUser.role === "ADMIN" ||
+            (Boolean(projectMeta?.userId) && projectMeta!.userId === authUser.id);
+          if (!isOwnerOrAdmin) {
+            return jsonError(
+              "Forbidden",
+              403,
+              { code: "TENANT_ISOLATION_VIOLATION", message: "Access denied for private project asset." },
+              PRIVATE_NO_STORE_HEADERS
+            );
+          }
+        }
+      } else {
+        const isHashedUserUpload =
+          /^(?:user_[a-zA-Z0-9_-]+\/)?(?:[a-zA-Z0-9_-]+\/)?upload_\d+_[a-f0-9]{6,}\.(jpg|jpeg|png|webp)$/i.test(cleanKey);
+        const isPublicPoster =
+          isHashedUserUpload &&
+          (await ProjectRepository.isAssetReferencedByPublicProject(cleanKey));
+
+        if (isPublicPoster) {
+          isPublicAsset = true;
+        } else {
+          if (!authUser || authUser.role === "GUEST") {
+            return jsonError("Unauthorized", 401, { code: "AUTH_REQUIRED" }, PRIVATE_NO_STORE_HEADERS);
+          }
+
+          if (authUser.status === "BLOQUEADO" || authUser.status === "PENDENTE") {
+            return jsonError(
+              "Forbidden",
+              403,
+              { code: authUser.status === "BLOQUEADO" ? "ACCOUNT_BLOCKED" : "EMAIL_NOT_VERIFIED" },
+              PRIVATE_NO_STORE_HEADERS
+            );
+          }
+
+          const isTenantAllowed =
+            authUser.role === "ADMIN" ||
+            cleanKey.startsWith(`user_${authUser.id}/`);
+          if (!isTenantAllowed) {
+            return jsonError(
+              "Forbidden",
+              403,
+              {
+                code: "TENANT_ISOLATION_VIOLATION",
+                message: `Access denied for key outside user_${authUser.id}/`,
+              },
+              PRIVATE_NO_STORE_HEADERS
+            );
+          }
+        }
+      }
+    }
+
+    const mediaResponse = await r2Client.serveMediaRangeResponse(
+      cleanKey,
+      request.headers.get("range")
+    );
+    if (!isPublicAsset) {
+      const privateHeaders = new Headers(mediaResponse.headers);
+      privateHeaders.set("Cache-Control", "private, no-store, max-age=0");
+      privateHeaders.set("Vary", "Cookie, Authorization");
+      return new Response(mediaResponse.body, {
+        status: mediaResponse.status,
+        statusText: mediaResponse.statusText,
+        headers: privateHeaders,
+      });
+    }
+    if (!isAlwaysPublicMedia) {
+      const revocableHeaders = new Headers(mediaResponse.headers);
+      revocableHeaders.set("Cache-Control", PUBLIC_ACL_CACHE_CONTROL);
+      return new Response(mediaResponse.body, {
+        status: mediaResponse.status,
+        statusText: mediaResponse.statusText,
+        headers: revocableHeaders,
+      });
+    }
+    return mediaResponse;
   } catch (err: unknown) {
     console.error("[API GET /api/upload] Error:", err);
     return jsonError("Falha ao carregar mídia", 500, {
@@ -264,12 +372,14 @@ export async function POST(request: NextRequest) {
         key: storageKey,
         buffer: cleanBuffer,
         contentType: magicCheck.mimeType,
+        isPublic: false,
+        cacheControl: "private, no-store, max-age=0",
       });
 
-      const publicUrl = uploaded.publicCdnUrl || uploaded.url || `/api/upload?key=${encodeURIComponent(storageKey)}`;
+      const assetUrl = `/api/upload?key=${encodeURIComponent(uploaded.key || storageKey)}`;
       results.push({
         name: file.name,
-        url: publicUrl,
+        url: assetUrl,
         width,
         height,
         mimeType: magicCheck.mimeType,

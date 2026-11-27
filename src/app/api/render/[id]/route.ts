@@ -5,6 +5,7 @@ import { orchestrator } from "@/lib/queue/orchestrator";
 import { assertTenantOwnedAssetUrl } from "@/lib/queue/pipeline-stages-generation";
 import { ProjectRepository, JobRepository, CreditRepository } from "@/lib/db/repository";
 import { getAuthenticatedUser, authenticateUserFromRequest, verifyProjectOwnership, hasPermission } from "@/lib/security/auth";
+import { createSafeErrorResponse, redactSensitiveErrorText } from "@/lib/security/error-sanitizer";
 import {
   getClientIp,
   checkRateLimitAsync,
@@ -119,15 +120,10 @@ export async function GET(
       { status: 404 }
     );
   } catch (error: unknown) {
-    console.error("[API GET /api/render/[id]] Error:", error);
-    return NextResponse.json(
-      {
-        success: false,
-        error: "Failed to fetch render status",
-        details: error instanceof Error ? error.message : String(error),
-      },
-      { status: 500 }
-    );
+    return createSafeErrorResponse(error, {
+      publicError: "Failed to fetch render status",
+      logPrefix: "[API GET /api/render/[id]]",
+    });
   }
 }
 
@@ -271,12 +267,16 @@ export async function POST(
       } catch (secErr: unknown) {
         await ProjectRepository.releaseRenderLock(lockedProject.id, lock.previousStatus).catch(() => {});
         lockOwned = false;
+        console.warn(
+          "[API POST /api/render/[id]] Asset ownership check failed:",
+          redactSensitiveErrorText(secErr instanceof Error ? secErr.message : String(secErr))
+        );
         return NextResponse.json(
           {
             success: false,
             error: "Forbidden",
             code: "ASSET_OWNERSHIP_VIOLATION",
-            message: secErr instanceof Error ? secErr.message : "Unauthorized asset reference detected.",
+            message: "Unauthorized asset reference detected.",
           },
           { status: 403 }
         );
@@ -383,16 +383,14 @@ export async function POST(
           }
         }
 
-        return NextResponse.json(
-          {
-            success: false,
-            error: "Failed to initiate render pipeline",
-            details: enqueueError instanceof Error ? enqueueError.message : String(enqueueError),
+        return createSafeErrorResponse(enqueueError, {
+          publicError: "Failed to initiate render pipeline",
+          logPrefix: "[API POST /api/render/[id] enqueue]",
+          extraFields: {
             refunded,
             refundedAmountUsd: refunded ? requiredCostUsd : 0,
           },
-          { status: 500 }
-        );
+        });
       }
 
       return NextResponse.json(
@@ -419,27 +417,9 @@ export async function POST(
       throw postLockErr;
     }
   } catch (error: unknown) {
-    console.error("[API POST /api/render/[id]] Error:", error);
-    const errObj = error as { name?: string; errors?: unknown; message?: string };
-
-    if (errObj?.name === "ZodError") {
-      return NextResponse.json(
-        {
-          success: false,
-          error: "Validation failed",
-          details: errObj.errors,
-        },
-        { status: 400 }
-      );
-    }
-
-    return NextResponse.json(
-      {
-        success: false,
-        error: "Failed to initiate render pipeline",
-        details: errObj?.message || String(error),
-      },
-      { status: 500 }
-    );
+    return createSafeErrorResponse(error, {
+      publicError: "Failed to initiate render pipeline",
+      logPrefix: "[API POST /api/render/[id]]",
+    });
   }
 }

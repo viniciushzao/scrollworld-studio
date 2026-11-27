@@ -30,6 +30,10 @@ import {
   verifyAuthToken,
   createAuthToken,
 } from "./jwt";
+import {
+  getUserSecurityOverrideAsync,
+  isTokenSignatureRevokedAsync,
+} from "./session-revocation-store";
 
 // Re-export all RBAC primitives & constants
 export type { UserRole, Permission, AuthUser };
@@ -140,14 +144,49 @@ export async function authenticateUserFromRequest(
   headers: Headers,
   cookies?: { get: (name: string) => { value: string } | undefined }
 ): Promise<AuthUser | null> {
+  const token = extractTokenFromRequest(headers, cookies);
   const direct = getAuthenticatedUser(headers);
   if (direct && direct.role !== "GUEST") {
     if (direct.status === "BLOQUEADO") {
       return null;
     }
+    if (token) {
+      const parts = token.trim().replace(/^Bearer\s+/i, "").split(".");
+      if (parts.length === 3 && parts[2]) {
+        if (await isTokenSignatureRevokedAsync(parts[2])) {
+          return null;
+        }
+      }
+    }
+    const override = await getUserSecurityOverrideAsync(direct.id);
+    if (override) {
+      if (override.status === "BLOQUEADO") {
+        return null;
+      }
+      if (override.revokedBeforeMs && token) {
+        const parts = token.trim().replace(/^Bearer\s+/i, "").split(".");
+        if (parts.length === 3 && parts[1]) {
+          try {
+            const payload = JSON.parse(base64UrlDecode(parts[1])) as { iat?: unknown };
+            const iatSec = typeof payload.iat === "number" ? payload.iat : 0;
+            const revokedBeforeSec = Math.floor(override.revokedBeforeMs / 1000);
+            if (revokedBeforeSec > 0 && (iatSec <= 0 || iatSec < revokedBeforeSec)) {
+              return null;
+            }
+          } catch {
+            return null;
+          }
+        }
+      }
+      const effectiveStatus = override.status ?? direct.status;
+      return {
+        ...direct,
+        role: override.role ?? direct.role,
+        ...(effectiveStatus ? { status: effectiveStatus } : {}),
+      };
+    }
     return direct;
   }
-  const token = extractTokenFromRequest(headers, cookies);
   if (token) {
     const verified = await verifyAuthToken(token);
     if (verified && verified.status === "BLOQUEADO") {
