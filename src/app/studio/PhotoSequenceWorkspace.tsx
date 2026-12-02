@@ -9,6 +9,7 @@ import { useTranslation, interpolateTranslation } from "@/lib/i18n/context";
 import { cn } from "@/lib/utils";
 import { PhotoFrameCard, PhotoUploadDropzoneCard } from "./photo-sequence/PhotoFrameCard";
 import { PhotoSequenceSettings } from "./photo-sequence/PhotoSequenceSettings";
+import { evaluateStudioGenerationGate } from "./photo-sequence/credit-gate";
 
 export interface PhotoSequenceItem {
   id: string;
@@ -79,9 +80,19 @@ export function PhotoSequenceWorkspace(props: PhotoSequenceWorkspaceProps) {
     };
   }, []);
 
-  const photoCount = photos.length;
-  const connectorsCount = Math.max(0, photoCount - 1);
-  const estimatedCost = photoCount >= 2 ? Number((connectorsCount * 3.49).toFixed(2)) : 0.0;
+  const {
+    photoCount,
+    connectorsCount,
+    estimatedCost,
+    hasSufficientCredits,
+    canGenerate,
+  } = evaluateStudioGenerationGate({
+    photoCount: photos.length,
+    userCredits,
+    creditsLoaded,
+    isUploading,
+    isGenerating,
+  });
   const estimatedMinMinutes = connectorsCount * 3;
   const estimatedMaxMinutes = connectorsCount * 5;
   const durationNote = photoCount >= 2
@@ -90,8 +101,6 @@ export function PhotoSequenceWorkspace(props: PhotoSequenceWorkspaceProps) {
         max: estimatedMaxMinutes,
       })
     : "";
-  const hasSufficientCredits = !creditsLoaded || userCredits >= estimatedCost;
-  const canGenerate = photoCount >= 2 && !isUploading && !isGenerating;
 
   const uploadFiles = async (files: File[]) => {
     if (uploadingRef.current || isUploading || isGenerating || generatingRef.current) return;
@@ -160,6 +169,7 @@ export function PhotoSequenceWorkspace(props: PhotoSequenceWorkspaceProps) {
         };
       });
       onPhotosChange([...currentPhotos, ...newPhotos]);
+      setGenerationError(null);
     } catch (err: unknown) {
       for (const previewUrl of localPreviews) revokeBlobUrl(previewUrl, createdBlobsRef.current);
       if (isMountedRef.current) {
@@ -189,6 +199,7 @@ export function PhotoSequenceWorkspace(props: PhotoSequenceWorkspaceProps) {
     const target = photos[index];
     revokeBlobUrl(target?.localPreviewUrl, createdBlobsRef.current);
     revokeBlobUrl(target?.url, createdBlobsRef.current);
+    setGenerationError(null);
     onPhotosChange(photos.filter((_, i) => i !== index));
   };
 
@@ -208,9 +219,8 @@ export function PhotoSequenceWorkspace(props: PhotoSequenceWorkspaceProps) {
 
   const handleGenerateWorld = async () => {
     if (generatingRef.current || !canGenerate || isUploading || uploadingRef.current) return;
-    if (creditsLoaded && !hasSufficientCredits) {
-      if (onOpenTopUp) onOpenTopUp();
-      else setGenerationError(interpolateTranslation(dict.photoWorkspace.insufficientCredits, { balance: userCredits.toFixed(2), cost: estimatedCost.toFixed(2) }));
+    if (!creditsLoaded || !hasSufficientCredits) {
+      setGenerationError(interpolateTranslation(dict.photoWorkspace.insufficientCredits, { balance: userCredits.toFixed(2), cost: estimatedCost.toFixed(2) }));
       return;
     }
 
@@ -334,11 +344,12 @@ export function PhotoSequenceWorkspace(props: PhotoSequenceWorkspaceProps) {
             type="button"
             onClick={handleGenerateWorld}
             disabled={!canGenerate}
+            aria-disabled={!canGenerate}
             className={cn(
-              "w-full sm:w-auto sm:min-w-[320px] min-h-14 py-3.5 px-8 rounded-2xl text-sm font-bold flex items-center justify-center gap-3 transition-all cursor-pointer shadow-xl text-center",
+              "w-full sm:w-auto sm:min-w-[320px] min-h-14 py-3.5 px-8 rounded-2xl text-sm font-bold flex items-center justify-center gap-3 transition-all shadow-xl text-center",
               canGenerate
-                ? "bg-[#0071e3] text-white hover:bg-[#0077ed] dark:bg-[#00f3ff] dark:text-black dark:hover:bg-[#64d2ff] shadow-[#0071e3]/25 dark:shadow-[#00f3ff]/25 hover:scale-[1.01] active:scale-[0.99]"
-                : "bg-black/[0.06] dark:bg-white/[0.08] text-[#6e6e73] dark:text-[#86868b] cursor-not-allowed shadow-none"
+                ? "cursor-pointer bg-[#0071e3] text-white hover:bg-[#0077ed] dark:bg-[#00f3ff] dark:text-black dark:hover:bg-[#64d2ff] shadow-[#0071e3]/25 dark:shadow-[#00f3ff]/25 hover:scale-[1.01] active:scale-[0.99]"
+                : "bg-black/[0.06] dark:bg-white/[0.08] text-[#6e6e73] dark:text-[#86868b] opacity-60 cursor-not-allowed shadow-none"
             )}
           >
             <OrbitFlowIcon size={18} /><span>{dict.photoWorkspace.generateButton}</span>

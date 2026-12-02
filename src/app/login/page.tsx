@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, Suspense } from "react";
+import React, { useState, useEffect, useCallback, useRef, Suspense } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -18,6 +18,8 @@ import { useTranslation } from "@/lib/i18n/context";
 import { sanitizeCallbackUrl } from "@/lib/security/auth";
 import { parseOAuthErrorMessage } from "@/components/auth/password-strength";
 import { SocialAuthButtons } from "@/components/auth/SocialAuthButtons";
+import { useSocialAuthNavigation } from "@/components/auth/useSocialAuthNavigation";
+import { LegalHyperlink } from "@/components/legal/LegalModalContext";
 
 function LoginForm() {
   const { t, dict } = useTranslation();
@@ -32,21 +34,37 @@ function LoginForm() {
   const [isLoading, setIsLoading] = useState(false);
   const [loadingType, setLoadingType] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const isMountedRef = useRef(true);
+  const sessionCheckAbortRef = useRef<AbortController | null>(null);
 
-  useEffect(() => {
-    let isMounted = true;
-    fetch("/api/auth/me", { cache: "no-store" })
+  const checkAuthenticatedSession = useCallback(() => {
+    sessionCheckAbortRef.current?.abort();
+    const controller = new AbortController();
+    sessionCheckAbortRef.current = controller;
+
+    fetch("/api/auth/me", { cache: "no-store", signal: controller.signal })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (isMounted && data?.authenticated && data?.user) {
+        if (
+          isMountedRef.current &&
+          !controller.signal.aborted &&
+          data?.authenticated &&
+          data?.user
+        ) {
           router.replace(callbackUrl);
         }
       })
       .catch(() => {});
-    return () => {
-      isMounted = false;
-    };
   }, [callbackUrl, router]);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    checkAuthenticatedSession();
+    return () => {
+      isMountedRef.current = false;
+      sessionCheckAbortRef.current?.abort();
+    };
+  }, [checkAuthenticatedSession]);
 
   useEffect(() => {
     const parsedError = parseOAuthErrorMessage(
@@ -63,6 +81,7 @@ function LoginForm() {
     setIsLoading(true);
     setLoadingType("credentials");
     setErrorMessage(null);
+    let isNavigating = false;
 
     try {
       const res = await fetch("/api/auth/login", {
@@ -99,6 +118,7 @@ function LoginForm() {
       }
 
       const destination = sanitizeCallbackUrl(data.callbackUrl, "/studio");
+      isNavigating = true;
       if (typeof window !== "undefined") {
         window.location.href = destination;
       } else {
@@ -107,20 +127,26 @@ function LoginForm() {
     } catch {
       setErrorMessage(dict.auth.validationErrors.connectionError);
     } finally {
-      setIsLoading(false);
-      setLoadingType(null);
+      if (!isNavigating) {
+        setIsLoading(false);
+        setLoadingType(null);
+      }
     }
   };
 
-  const handleSocialLogin = (provider: "google" | "github") => {
-    setIsLoading(true);
-    setLoadingType(`social_${provider}`);
-    setErrorMessage(null);
-    window.location.href = `/api/auth/oauth/${provider}?callbackUrl=${encodeURIComponent(callbackUrl)}`;
-  };
+  const handleSocialLogin = useSocialAuthNavigation({
+    isLoading,
+    loadingType,
+    callbackUrl,
+    setIsLoading,
+    setLoadingType,
+    setErrorMessage,
+    onBFCacheRestore: checkAuthenticatedSession,
+  });
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isLoading) return;
     if (!email || !password) {
       setErrorMessage(dict.auth.validationErrors.missingEmailOrPassword);
       return;
@@ -257,6 +283,12 @@ function LoginForm() {
               >
                 {dict.auth.createAccountFree}
               </Link>
+            </p>
+            <p className="mt-3 text-[11px] text-[#6e6e73] dark:text-[#86868b] leading-relaxed">
+              {dict.auth.termsNoticeStart}{" "}
+              <LegalHyperlink tab="terms">{dict.auth.terms}</LegalHyperlink>{" "}
+              {dict.auth.andText}{" "}
+              <LegalHyperlink tab="privacy">{dict.auth.privacy}</LegalHyperlink>.
             </p>
           </div>
         </div>

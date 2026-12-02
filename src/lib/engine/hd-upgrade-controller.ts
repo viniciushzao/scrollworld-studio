@@ -18,7 +18,7 @@ import {
 
 const DEFAULT_HD_DEFER_MS = 250;
 const INITIAL_SEEK_FALLBACK_MS = 450;
-const CROSSFADE_SETTLE_FALLBACK_MS = 340;
+const CROSSFADE_SETTLE_FALLBACK_MS = 420;
 const METADATA_WAKE_DELAY_MS = 60;
 
 export interface HdUpgradeParams {
@@ -107,6 +107,7 @@ export function startHdBackgroundUpgrade({
   let metadataWakeTimer: ReturnType<typeof setTimeout> | null = null;
   let syncFallbackTimer: ReturnType<typeof setTimeout> | null = null;
   let settleFallbackTimer: ReturnType<typeof setTimeout> | null = null;
+  let rvfcFallbackTimer: ReturnType<typeof setTimeout> | null = null;
   let hdSubscription: PreloadSubscription | null = null;
   let hdSeekCtrl: ScrubSeekController | null = null;
 
@@ -131,6 +132,13 @@ export function startHdBackgroundUpgrade({
     }
   };
 
+  const clearRvfcFallback = () => {
+    if (rvfcFallbackTimer !== null) {
+      clearTimeout(rvfcFallbackTimer);
+      rvfcFallbackTimer = null;
+    }
+  };
+
   const settleCrossfade = () => {
     if (destroyed || settled || !promoted) return;
     settled = true;
@@ -141,13 +149,50 @@ export function startHdBackgroundUpgrade({
 
   const promote = () => {
     if (destroyed || promoted) return;
+    if (hdVideo.seeking || hdVideo.readyState < 2) return;
+    if (hdVideo.videoWidth > 0 && Math.max(hdVideo.videoWidth, hdVideo.videoHeight) < 1080) {
+      return;
+    }
     clearMetadataWake();
     clearSyncFallback();
+    clearRvfcFallback();
     initialSyncWaiting = false;
-    promoted = true;
-    crossfading = true;
-    onPromoted();
-    settleFallbackTimer = setTimeout(settleCrossfade, CROSSFADE_SETTLE_FALLBACK_MS);
+
+    const finalizePromote = () => {
+      clearRvfcFallback();
+      if (destroyed || promoted || hdVideo.seeking || hdVideo.readyState < 2) return;
+      promoted = true;
+      crossfading = true;
+      onPromoted();
+      settleFallbackTimer = setTimeout(settleCrossfade, CROSSFADE_SETTLE_FALLBACK_MS);
+    };
+
+    const videoWithRvfc = hdVideo as HTMLVideoElement & {
+      requestVideoFrameCallback?: (cb: () => void) => number;
+    };
+    if (typeof videoWithRvfc.requestVideoFrameCallback === "function") {
+      let fired = false;
+      rvfcFallbackTimer = setTimeout(() => {
+        rvfcFallbackTimer = null;
+        if (!fired) {
+          fired = true;
+          finalizePromote();
+        }
+      }, 120);
+      try {
+        videoWithRvfc.requestVideoFrameCallback(() => {
+          if (fired) return;
+          fired = true;
+          clearRvfcFallback();
+          finalizePromote();
+        });
+        return;
+      } catch {
+        clearRvfcFallback();
+      }
+    }
+
+    finalizePromote();
   };
 
   const scheduleSyncFallback = () => {
@@ -155,12 +200,18 @@ export function startHdBackgroundUpgrade({
     syncFallbackTimer = setTimeout(() => {
       syncFallbackTimer = null;
       if (destroyed || !initialSyncWaiting || promoted) return;
-      if (hdVideo.seeking && syncFallbackExtensions < 2) {
+      if ((hdVideo.seeking || hdVideo.readyState < 2) && syncFallbackExtensions < 4) {
         syncFallbackExtensions += 1;
+        if (hdVideo.readyState >= 1 && isValidMediaDuration(hdVideo.duration)) {
+          const retryTime = clamp(getProgress(), 0, 1) * hdVideo.duration;
+          hdSeekCtrl?.performSeek(retryTime);
+        }
         scheduleSyncFallback();
         return;
       }
-      promote();
+      if (!hdVideo.seeking && hdVideo.readyState >= 2) {
+        promote();
+      }
     }, INITIAL_SEEK_FALLBACK_MS);
   };
 
@@ -192,6 +243,11 @@ export function startHdBackgroundUpgrade({
             const latestTime = clamp(getProgress(), 0, 1) * hdVideo.duration;
             if (Math.abs(hdVideo.currentTime - latestTime) > 0.004) {
               hdSeekCtrl?.performSeek(latestTime);
+              if (hdVideo.seeking || hdSeekCtrl?.isLockActive()) {
+                initialSyncWaiting = true;
+                scheduleSyncFallback();
+                return;
+              }
             }
           }
           initialSyncWaiting = false;
@@ -396,6 +452,7 @@ export function startHdBackgroundUpgrade({
       clearMetadataWake();
       clearSyncFallback();
       clearSettleFallback();
+      clearRvfcFallback();
       detachMedia();
       hdSeekCtrl?.destroy();
       if (hdSeekCtrlRef.current === hdSeekCtrl) {

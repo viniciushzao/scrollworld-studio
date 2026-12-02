@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo, Suspense } from "react";
+import React, { useState, useMemo, useCallback, useEffect, useRef, Suspense } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -13,6 +13,8 @@ import { sanitizeCallbackUrl } from "@/lib/security/auth";
 import { calculatePasswordStrength, getPasswordStrengthMeta } from "@/components/auth/password-strength";
 import { SocialAuthButtons } from "@/components/auth/SocialAuthButtons";
 import { PasswordStrengthMeter } from "@/components/auth/PasswordStrengthMeter";
+import { useSocialAuthNavigation } from "@/components/auth/useSocialAuthNavigation";
+import { LegalHyperlink } from "@/components/legal/LegalModalContext";
 
 const INPUT_CLASS =
   "w-full pl-9 pr-3 py-2 rounded-xl text-xs bg-black/[0.02] dark:bg-white/[0.04] border border-black/[0.08] dark:border-white/[0.1] focus:border-[#0071e3] focus:ring-2 focus:ring-[#0071e3]/20 focus:outline-none transition-all placeholder:text-[#86868b]/60 text-[#1d1d1f] dark:text-white";
@@ -34,6 +36,16 @@ function RegisterForm() {
   const [loadingType, setLoadingType] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isEmailDuplicate, setIsEmailDuplicate] = useState(false);
+  const isMountedRef = useRef(true);
+  const sessionCheckAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      sessionCheckAbortRef.current?.abort();
+    };
+  }, []);
 
   const passwordAnalysis = useMemo(() => calculatePasswordStrength(password), [password]);
   const passwordStrengthLabel = useMemo(
@@ -50,6 +62,7 @@ function RegisterForm() {
     setLoadingType("register");
     setErrorMessage(null);
     setIsEmailDuplicate(false);
+    let isNavigating = false;
 
     try {
       const res = await fetch("/api/auth/register", {
@@ -84,6 +97,7 @@ function RegisterForm() {
         data?.requiresEmailVerification || data?.user?.status === "PENDENTE"
           ? verifyDestination
           : sanitizeCallbackUrl(data.callbackUrl, verifyDestination);
+      isNavigating = true;
       if (typeof window !== "undefined") {
         window.location.href = destination;
       } else {
@@ -92,20 +106,46 @@ function RegisterForm() {
     } catch {
       setErrorMessage(dict.auth.validationErrors.connectionError);
     } finally {
-      setIsLoading(false);
-      setLoadingType(null);
+      if (!isNavigating) {
+        setIsLoading(false);
+        setLoadingType(null);
+      }
     }
   };
 
-  const handleSocialLogin = (provider: "google" | "github") => {
-    setIsLoading(true);
-    setLoadingType(`social_${provider}`);
-    setErrorMessage(null);
-    window.location.href = `/api/auth/oauth/${provider}?callbackUrl=${encodeURIComponent(callbackUrl)}`;
-  };
+  const checkAuthenticatedSession = useCallback(() => {
+    sessionCheckAbortRef.current?.abort();
+    const controller = new AbortController();
+    sessionCheckAbortRef.current = controller;
+
+    fetch("/api/auth/me", { cache: "no-store", signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (
+          isMountedRef.current &&
+          !controller.signal.aborted &&
+          data?.authenticated &&
+          data?.user
+        ) {
+          router.replace(callbackUrl);
+        }
+      })
+      .catch(() => {});
+  }, [callbackUrl, router]);
+
+  const handleSocialLogin = useSocialAuthNavigation({
+    isLoading,
+    loadingType,
+    callbackUrl,
+    setIsLoading,
+    setLoadingType,
+    setErrorMessage,
+    onBFCacheRestore: checkAuthenticatedSession,
+  });
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isLoading) return;
     if (!name.trim()) return setErrorMessage(dict.auth.validationErrors.missingName);
     if (!email.trim()) return setErrorMessage(dict.auth.validationErrors.missingEmail);
     if (password.length < 8) return setErrorMessage(dict.auth.validationErrors.passwordMinLength);
@@ -259,10 +299,27 @@ function RegisterForm() {
             </div>
 
             <div className="pt-1">
-              <label className="flex items-start gap-2.5 cursor-pointer text-xs text-[#6e6e73] dark:text-[#86868b]">
-                <input type="checkbox" checked={termsAccepted} onChange={(e) => setTermsAccepted(e.target.checked)} required className="mt-0.5 h-4 w-4 rounded border-black/[0.2] dark:border-white/[0.2] text-[#0071e3] focus:ring-[#0071e3]/30 cursor-pointer" />
-                <span>{dict.auth.termsAcceptCheckbox}</span>
-              </label>
+              <div className="flex items-start gap-2.5 text-xs text-[#6e6e73] dark:text-[#86868b]">
+                <input
+                  id="register-terms"
+                  type="checkbox"
+                  checked={termsAccepted}
+                  onChange={(e) => setTermsAccepted(e.target.checked)}
+                  required
+                  className="mt-0.5 h-4 w-4 rounded border-black/[0.2] dark:border-white/[0.2] text-[#0071e3] focus:ring-[#0071e3]/30 cursor-pointer shrink-0"
+                />
+                <span className="leading-relaxed">
+                  <label htmlFor="register-terms" className="cursor-pointer">
+                    {dict.auth.termsAcceptPrefix}
+                  </label>{" "}
+                  <LegalHyperlink tab="terms">{dict.auth.terms}</LegalHyperlink>{" "}
+                  <label htmlFor="register-terms" className="cursor-pointer">
+                    {dict.auth.termsAcceptAnd}
+                  </label>{" "}
+                  <LegalHyperlink tab="privacy">{dict.auth.privacy}</LegalHyperlink>
+                  {dict.auth.termsAcceptSuffix}
+                </span>
+              </div>
             </div>
 
             <button type="submit" disabled={isLoading || !termsAccepted} className="w-full mt-3 apple-button-primary h-10 text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer shadow-md shadow-[#0071e3]/25 disabled:opacity-50 disabled:cursor-not-allowed">

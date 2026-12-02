@@ -59,8 +59,8 @@ interface ResettableBarrier {
 }
 
 const DEFAULT_PRIMARY_TIMEOUT_MS = 8000;
-const PERSISTENT_VIDEO_CACHE_NAME = "scrollworld-video-cache-v3";
-const PERSISTENT_VIDEO_STORAGE_PREFIX = "sw_video_cached_v3:";
+const PERSISTENT_VIDEO_CACHE_NAME = "scrollworld-video-cache-v4";
+const PERSISTENT_VIDEO_STORAGE_PREFIX = "sw_video_cached_v4:";
 
 const blobCache = new Map<string, CachedBlobEntry>();
 const pendingFetches = new Map<string, PendingEntry>();
@@ -173,6 +173,17 @@ export function isSaveDataEnabled(): boolean {
   const conn = navWithConn.connection;
   if (!conn) return false;
   return conn.saveData === true || conn.effectiveType === "slow-2g";
+}
+
+/**
+ * Returns true when network conditions support booting primary showcase video directly in HD.
+ */
+export function isFastNetworkForDirectHd(): boolean {
+  if (isSaveDataEnabled()) return false;
+  if (typeof navigator === "undefined") return true;
+  const navWithConn = navigator as Navigator & { connection?: NetworkInformationLike };
+  const effectiveType = navWithConn.connection?.effectiveType;
+  return !effectiveType || effectiveType === "4g";
 }
 
 /**
@@ -346,6 +357,28 @@ export function isVideoCachedPersisted(rawUrl: string): boolean {
   }
   try {
     return getLocalStorageSafe()?.getItem(getPersistentStorageKey(rawUrl)) === "1";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Verifies asynchronously that a persisted blob still exists in Cache Storage,
+ * clearing stale localStorage markers if the browser evicted the entry.
+ */
+export async function hasVerifiedPersistentVideoBlob(rawUrl: string): Promise<boolean> {
+  if (!rawUrl) return false;
+  if (blobCache.has(rawUrl)) return true;
+  const cache = await openPersistentVideoCache();
+  if (!cache) return false;
+  try {
+    const match = await cache.match(rawUrl);
+    if (match) {
+      markPersistentCacheKey(rawUrl);
+      return true;
+    }
+    unmarkPersistentCacheKey(rawUrl);
+    return false;
   } catch {
     return false;
   }

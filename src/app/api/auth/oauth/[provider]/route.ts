@@ -7,6 +7,7 @@ import {
   buildAuthorizationUrl,
 } from "@/lib/security/oauth";
 import { sanitizeCallbackUrl } from "@/lib/security/auth";
+import { buildPublicUrl } from "@/lib/security/public-url";
 
 export async function GET(
   request: NextRequest,
@@ -30,10 +31,16 @@ export async function GET(
     const rawCallbackUrl = request.nextUrl.searchParams.get("callbackUrl");
     const callbackUrl = sanitizeCallbackUrl(rawCallbackUrl, "/studio");
 
+    const redirectWithNoStore = (target: string | URL): NextResponse => {
+      const res = NextResponse.redirect(target);
+      res.headers.set("Cache-Control", "private, no-store, max-age=0");
+      return res;
+    };
+
     // Check configuration
     const configStatus = getOAuthConfigStatus(provider);
     if (!configStatus.configured) {
-      const loginRedirect = new URL("/login", request.url);
+      const loginRedirect = buildPublicUrl("/login", request);
       loginRedirect.searchParams.set("error", "OAuthNotConfigured");
       loginRedirect.searchParams.set("provider", provider);
       loginRedirect.searchParams.set("callbackUrl", callbackUrl);
@@ -45,14 +52,13 @@ export async function GET(
           {
             success: false,
             error: `Autenticação com ${provider} não está configurada neste ambiente.`,
-            missing: configStatus.missing,
             code: "OAUTH_UNCONFIGURED",
           },
-          { status: 503 }
+          { status: 503, headers: { "Cache-Control": "private, no-store, max-age=0" } }
         );
       }
 
-      return NextResponse.redirect(loginRedirect);
+      return redirectWithNoStore(loginRedirect);
     }
 
     const redirectUri = getOAuthRedirectUri(provider, request);
@@ -60,35 +66,36 @@ export async function GET(
     const authUrlResult = buildAuthorizationUrl(provider, state, redirectUri);
 
     if (authUrlResult.error || !authUrlResult.url) {
-      const loginRedirect = new URL("/login", request.url);
+      const loginRedirect = buildPublicUrl("/login", request);
       loginRedirect.searchParams.set("error", "OAuthInitializationFailed");
       loginRedirect.searchParams.set("provider", provider);
-      return NextResponse.redirect(loginRedirect);
+      return redirectWithNoStore(loginRedirect);
     }
 
-    // Set state cookie and redirect to provider
-    const response = NextResponse.redirect(authUrlResult.url);
+    // Set provider-scoped & compatibility anti-CSRF state cookies and redirect
+    const response = redirectWithNoStore(authUrlResult.url);
     const isProduction = process.env.NODE_ENV === "production";
-
-    response.cookies.set({
-      name: "oauth_state",
+    const cookieOpts = {
       value: signedCookieValue,
       httpOnly: true,
       secure: isProduction,
-      sameSite: "lax",
+      sameSite: "lax" as const,
       path: "/",
       maxAge: 15 * 60, // 15 minutes
-    });
+    };
+
+    response.cookies.set({ name: "oauth_state", ...cookieOpts });
+    response.cookies.set({ name: `oauth_state_${provider}`, ...cookieOpts });
 
     return response;
-  } catch (err: any) {
+  } catch (err: unknown) {
+    console.error("[GET /api/auth/oauth] Initialization error:", err instanceof Error ? err.message : "unknown");
     return NextResponse.json(
       {
         success: false,
         error: "Falha ao iniciar processo de autenticação OAuth",
-        message: err?.message,
       },
-      { status: 500 }
+      { status: 500, headers: { "Cache-Control": "private, no-store, max-age=0" } }
     );
   }
 }

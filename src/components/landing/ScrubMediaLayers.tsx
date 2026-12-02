@@ -31,9 +31,13 @@ export function ScrubMediaLayers({
   onHdTransitionSettled,
 }: ScrubMediaLayersProps) {
   const [isPosterSettled, setIsPosterSettled] = useState(false);
+  const [hasHdOverlaySrc, setHasHdOverlaySrc] = useState(false);
   const showVideo = isVideoLoaded && !hasVideoError;
-  const hasHdOverlaySrc = Boolean(hdVideoRef?.current?.getAttribute("src"));
   const showHdVideo = Boolean(hdVideoRef) && isHdReady && !hasVideoError && hasHdOverlaySrc;
+
+  useEffect(() => {
+    setHasHdOverlaySrc(Boolean(hdVideoRef?.current?.getAttribute("src")));
+  }, [hdVideoRef, isHdReady]);
 
   useEffect(() => {
     if (!showVideo) {

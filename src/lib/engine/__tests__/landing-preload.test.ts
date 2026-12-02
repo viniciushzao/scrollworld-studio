@@ -28,6 +28,7 @@ import {
   beginPrimaryVideoLoad,
   beginTransientVideoLoad,
   evictVideoBlob,
+  hasVerifiedPersistentVideoBlob,
   getCachedVideoBlobUrl,
   isSaveDataEnabled,
   isVideoCachedPersisted,
@@ -816,7 +817,7 @@ async function runTests(): Promise<void> {
       });
     };
 
-    mockStorageMap.set("sw_video_cached_v3:/generated/cold-reload.mp4", "1");
+    mockStorageMap.set("sw_video_cached_v4:/generated/cold-reload.mp4", "1");
     assert.equal(
       isVideoCachedPersisted("/generated/cold-reload.mp4"),
       true,
@@ -863,6 +864,18 @@ async function runTests(): Promise<void> {
 
     resetPreloadStateForTesting();
     console.log("  PASS: [14] Persistent Cache Storage hit on reload, force-cache & eviction cleanup\n");
+
+    // [15] Stale localStorage marker without Cache Storage blob clears cleanly
+    const staleUrl = "/generated/stale-evicted-hd.mp4";
+    (globalThis as unknown as { localStorage: Storage }).localStorage.setItem(
+      `sw_video_cached_v4:${staleUrl}`,
+      "1"
+    );
+    assert.equal(isVideoCachedPersisted(staleUrl), true);
+    const verified = await hasVerifiedPersistentVideoBlob(staleUrl);
+    assert.equal(verified, false, "Detects evicted Cache Storage entry");
+    assert.equal(isVideoCachedPersisted(staleUrl), false, "Clears stale localStorage marker");
+    console.log("  PASS: [15] Stale persistent cache marker verification & cleanup\n");
   } finally {
     if (origLocalStorageDesc) {
       Object.defineProperty(globalThis, "localStorage", origLocalStorageDesc);

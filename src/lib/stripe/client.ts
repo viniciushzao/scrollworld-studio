@@ -4,6 +4,7 @@
  */
 
 import Stripe from "stripe";
+import { resolvePublicBaseUrl } from "@/lib/security/public-url";
 
 let stripeSingleton: Stripe | null = null;
 
@@ -53,11 +54,5 @@ export function setStripeClient(client: Stripe | null): void {
  * Resolves the application base URL for Stripe Checkout redirects and Customer Portal return URLs
  */
 export function getAppBaseUrl(): string {
-  const url =
-    process.env.NEXT_PUBLIC_APP_URL ||
-    process.env.APP_URL ||
-    process.env.NEXTAUTH_URL ||
-    "http://localhost:3000";
-
-  return url.replace(/\/+$/, "");
+  return resolvePublicBaseUrl();
 }

@@ -3,59 +3,116 @@ import {
   OAuthProvider,
   getOAuthRedirectUri,
   verifyOAuthState,
+  consumeOAuthStateNonce,
   exchangeOAuthCode,
   fetchOAuthUserProfile,
   reconcileOAuthUser,
 } from "@/lib/security/oauth";
-import { createAuthToken, sanitizeCallbackUrl } from "@/lib/security/auth";
+import {
+  createAuthToken,
+  sanitizeCallbackUrl,
+  SESSION_COOKIES,
+} from "@/lib/security/auth";
+import { buildPublicUrl } from "@/lib/security/public-url";
+
+function clearOAuthStateCookies(
+  res: NextResponse,
+  provider: OAuthProvider | undefined,
+  isProduction: boolean
+): void {
+  const clearOpts = {
+    value: "",
+    httpOnly: true,
+    secure: isProduction,
+    sameSite: "lax" as const,
+    path: "/",
+    maxAge: 0,
+  };
+  res.cookies.set({ name: "oauth_state", ...clearOpts });
+  if (provider === "google" || provider === "github") {
+    res.cookies.set({ name: `oauth_state_${provider}`, ...clearOpts });
+  }
+}
+
+function clearAllSessionCookies(res: NextResponse, isProduction: boolean): void {
+  for (const name of SESSION_COOKIES) {
+    res.cookies.set({
+      name,
+      value: "",
+      httpOnly: true,
+      secure: name.startsWith("__Secure-") || isProduction,
+      sameSite: "lax",
+      path: "/",
+      maxAge: 0,
+    });
+  }
+}
 
 export async function GET(
   request: NextRequest,
   context: { params: Promise<{ provider: string }> }
 ) {
+  const isProduction = process.env.NODE_ENV === "production";
+  let parsedProvider: OAuthProvider | undefined;
+
   try {
     const { provider: rawProvider } = await context.params;
     const provider = rawProvider?.toLowerCase() as OAuthProvider;
 
+    const redirectLoginError = (
+      errorCode: string,
+      opts?: { provider?: string; preserveStateCookies?: boolean }
+    ): NextResponse => {
+      const loginRedirect = buildPublicUrl("/login", request);
+      loginRedirect.searchParams.set("error", errorCode);
+      if (opts?.provider) loginRedirect.searchParams.set("provider", opts.provider);
+      const res = NextResponse.redirect(loginRedirect);
+      res.headers.set("Cache-Control", "private, no-store, max-age=0");
+      if (!opts?.preserveStateCookies) {
+        clearOAuthStateCookies(res, parsedProvider, isProduction);
+      }
+      return res;
+    };
+
     if (provider !== "google" && provider !== "github") {
-      const errRedirect = new URL("/login", request.url);
-      errRedirect.searchParams.set("error", "InvalidProvider");
-      return NextResponse.redirect(errRedirect);
+      return redirectLoginError("InvalidProvider", { preserveStateCookies: true });
     }
+    parsedProvider = provider;
 
     const { searchParams } = request.nextUrl;
     const error = searchParams.get("error");
-    const errorDescription = searchParams.get("error_description");
     const code = searchParams.get("code");
     const state = searchParams.get("state");
+    const stateCookie =
+      request.cookies.get(`oauth_state_${provider}`)?.value ??
+      request.cookies.get("oauth_state")?.value;
 
-    // 1. Handle user cancellation or provider error
+    // 1. Handle user cancellation or provider error (preserve unverified cookies from other flows)
     if (error) {
-      const loginRedirect = new URL("/login", request.url);
-      loginRedirect.searchParams.set("error", "OAuthAccessDenied");
-      loginRedirect.searchParams.set("provider", provider);
-      if (errorDescription) {
-        loginRedirect.searchParams.set("details", errorDescription);
+      const errorStateValid = Boolean(
+        state && stateCookie && verifyOAuthState(state, stateCookie, provider).valid
+      );
+      if (errorStateValid && state) {
+        consumeOAuthStateNonce(state);
       }
-      return NextResponse.redirect(loginRedirect);
+      return redirectLoginError("OAuthAccessDenied", {
+        provider,
+        preserveStateCookies: !errorStateValid,
+      });
     }
 
-    // 2. Validate Anti-CSRF State
-    const stateCookie = request.cookies.get("oauth_state")?.value;
+    // 2. Validate Anti-CSRF State & Consume Single-Use Nonce
     const stateVerification = verifyOAuthState(state, stateCookie, provider);
 
-    if (!stateVerification.valid) {
-      const loginRedirect = new URL("/login", request.url);
-      loginRedirect.searchParams.set("error", "OAuthStateMismatch");
-      loginRedirect.searchParams.set("provider", provider);
-      return NextResponse.redirect(loginRedirect);
+    if (!stateVerification.valid || !state || !consumeOAuthStateNonce(state)) {
+      return redirectLoginError("OAuthStateMismatch", {
+        provider,
+        preserveStateCookies: !stateVerification.valid,
+      });
     }
 
     if (!code) {
-      const loginRedirect = new URL("/login", request.url);
-      loginRedirect.searchParams.set("error", "OAuthMissingCode");
-      loginRedirect.searchParams.set("provider", provider);
-      return NextResponse.redirect(loginRedirect);
+      return redirectLoginError("OAuthMissingCode", { provider });
     }
 
     // 3. Exchange Code for Tokens
@@ -63,10 +120,7 @@ export async function GET(
     const tokenResult = await exchangeOAuthCode(provider, code, redirectUri);
 
     if (tokenResult.error || !tokenResult.tokens) {
-      const loginRedirect = new URL("/login", request.url);
-      loginRedirect.searchParams.set("error", "OAuthCodeExchangeFailed");
-      loginRedirect.searchParams.set("provider", provider);
-      return NextResponse.redirect(loginRedirect);
+      return redirectLoginError("OAuthCodeExchangeFailed", { provider });
     }
 
     // 4. Fetch User Profile
@@ -76,10 +130,7 @@ export async function GET(
     );
 
     if (profileResult.error || !profileResult.profile) {
-      const loginRedirect = new URL("/login", request.url);
-      loginRedirect.searchParams.set("error", "OAuthProfileFailed");
-      loginRedirect.searchParams.set("provider", provider);
-      return NextResponse.redirect(loginRedirect);
+      return redirectLoginError("OAuthProfileFailed", { provider });
     }
 
     // 5. Reconcile / Upsert User & Account in PostgreSQL Prisma Models
@@ -90,12 +141,8 @@ export async function GET(
     );
 
     if (user.status === "BLOQUEADO") {
-      const blockedRedirect = new URL("/login", request.url);
-      blockedRedirect.searchParams.set("error", "ACCOUNT_BLOCKED");
-      const blockedRes = NextResponse.redirect(blockedRedirect);
-      blockedRes.cookies.delete("oauth_state");
-      blockedRes.cookies.delete("authjs.session-token");
-      blockedRes.cookies.delete("__Secure-authjs.session-token");
+      const blockedRes = redirectLoginError("ACCOUNT_BLOCKED");
+      clearAllSessionCookies(blockedRes, isProduction);
       return blockedRes;
     }
 
@@ -104,12 +151,12 @@ export async function GET(
     const destination = sanitizeCallbackUrl(stateVerification.callbackUrl, "/studio");
 
     // 7. Issue Session Cookies & Redirect
-    const response = NextResponse.redirect(new URL(destination, request.url));
-    const isProduction = process.env.NODE_ENV === "production";
+    const response = NextResponse.redirect(buildPublicUrl(destination, request));
     const cookieMaxAge = 30 * 24 * 60 * 60; // 30 days
 
-    // Clear state cookie
-    response.cookies.delete("oauth_state");
+    // Clear state cookies & prevent intermediary caching of session redirects
+    response.headers.set("Cache-Control", "private, no-store, max-age=0");
+    clearOAuthStateCookies(response, provider, isProduction);
 
     // Set standard session cookie
     response.cookies.set({
@@ -135,9 +182,16 @@ export async function GET(
     }
 
     return response;
-  } catch {
-    const loginRedirect = new URL("/login", request.url);
+  } catch (err: unknown) {
+    console.error(
+      "[GET /api/auth/callback] Callback error:",
+      err instanceof Error ? err.message : "unknown"
+    );
+    const loginRedirect = buildPublicUrl("/login", request);
     loginRedirect.searchParams.set("error", "OAuthCallbackError");
-    return NextResponse.redirect(loginRedirect);
+    const errRes = NextResponse.redirect(loginRedirect);
+    errRes.headers.set("Cache-Control", "private, no-store, max-age=0");
+    clearOAuthStateCookies(errRes, parsedProvider, isProduction);
+    return errRes;
   }
 }

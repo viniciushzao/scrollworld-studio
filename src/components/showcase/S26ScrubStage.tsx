@@ -8,10 +8,10 @@ import { interpolateTranslation, useTranslation } from "@/lib/i18n/context";
 import { useScrollScrubVideo } from "@/lib/engine/use-scroll-scrub-video";
 import { ScrubMediaLayers } from "@/components/landing/ScrubMediaLayers";
 
-const VIDEO_DESKTOP_SRC = "/generated/samsung_s26_desktop_gop8.mp4?v=hd60-v3";
-const VIDEO_MOBILE_SRC = "/generated/samsung_s26_mobile_gop4.mp4?v=hd60-v3";
-const VIDEO_HD_DESKTOP_SRC = "/generated/samsung_s26_desktop_hd.mp4?v=hd60-v3";
-const VIDEO_HD_MOBILE_SRC = "/generated/samsung_s26_mobile_hd.mp4?v=hd60-v3";
+const VIDEO_DESKTOP_SRC = "/generated/samsung_s26_desktop_gop8.mp4?v=hd60-v4";
+const VIDEO_MOBILE_SRC = "/generated/samsung_s26_mobile_gop4.mp4?v=hd60-v4";
+const VIDEO_HD_DESKTOP_SRC = "/generated/samsung_s26_desktop_hd.mp4?v=hd60-v4";
+const VIDEO_HD_MOBILE_SRC = "/generated/samsung_s26_mobile_hd.mp4?v=hd60-v4";
 const POSTER_SRC = "/generated/samsung_s26_scene1_start.png";
 
 function getS26SceneIndex(progress: number): number {
@@ -70,7 +70,7 @@ export function S26ScrubStage() {
     mobileSrc: VIDEO_MOBILE_SRC,
     hdDesktopSrc: VIDEO_HD_DESKTOP_SRC,
     hdMobileSrc: VIDEO_HD_MOBILE_SRC,
-    hdDeferMs: 150,
+    hdDeferMs: 0,
     isPrimary: true,
     smoothTime: 0.22,
     getChapterIndex: getS26SceneIndex,

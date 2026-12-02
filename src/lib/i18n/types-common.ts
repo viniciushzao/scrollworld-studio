@@ -100,6 +100,9 @@ export interface CommonTranslations {
     confirmPasswordLabel: string;
     confirmPasswordPlaceholder: string;
     termsAcceptCheckbox: string;
+    termsAcceptPrefix: string;
+    termsAcceptAnd: string;
+    termsAcceptSuffix: string;
     signUpButton: string;
     alreadyHaveAccount: string;
     signInLink: string;

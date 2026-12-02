@@ -11,6 +11,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { AuthUser } from "./rbac";
+import { buildPublicUrl } from "./public-url";
 
 export function isPendingVerificationUser(
   user: AuthUser | null | undefined
@@ -66,7 +67,7 @@ export function enforceVerifiedEmailGuard(
       );
     }
 
-    const loginUrl = new URL("/login", request.url);
+    const loginUrl = buildPublicUrl("/login", request);
     loginUrl.searchParams.set("error", "ACCOUNT_BLOCKED");
     return NextResponse.redirect(loginUrl);
   }
@@ -95,7 +96,7 @@ export function enforceVerifiedEmailGuard(
       );
     }
 
-    const verifyUrl = new URL("/verify-email", request.url);
+    const verifyUrl = buildPublicUrl("/verify-email", request);
     if (authUser.email) {
       verifyUrl.searchParams.set("email", authUser.email);
     }

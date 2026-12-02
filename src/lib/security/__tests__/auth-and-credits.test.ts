@@ -18,6 +18,7 @@ import {
   isGuest,
 } from "../auth";
 import { CreditRepository, ProjectRepository } from "../../db/repository";
+import { evaluateStudioGenerationGate } from "../../../app/studio/photo-sequence/credit-gate";
 
 async function runSecuritySuite() {
   process.env.DATABASE_URL = "";
@@ -413,6 +414,78 @@ async function runSecuritySuite() {
     hasPermission("CREATOR", "project:create") === true &&
     hasPermission("CREATOR", "project:update_own") === true,
     "CREATOR has permissions for project asset upload and intake synthesis"
+  );
+
+  // -------------------------------------------------------------
+  // [5] Studio Photo Sequence Live Credit Gate
+  // -------------------------------------------------------------
+  console.log("\n[5] Testing Studio Photo Sequence Live Credit Gate...");
+
+  const gateAffordable = evaluateStudioGenerationGate({
+    photoCount: 2,
+    userCredits: 5.0,
+    creditsLoaded: true,
+    isUploading: false,
+    isGenerating: false,
+  });
+  assert(
+    gateAffordable.estimatedCost === 3.49 &&
+      gateAffordable.hasSufficientCredits === true &&
+      gateAffordable.canGenerate === true,
+    "2 photos ($3.49) with $5.00 balance keeps Generate World button active"
+  );
+
+  const gateExceededAfterAttach = evaluateStudioGenerationGate({
+    photoCount: 3,
+    userCredits: 5.0,
+    creditsLoaded: true,
+    isUploading: false,
+    isGenerating: false,
+  });
+  assert(
+    gateExceededAfterAttach.estimatedCost === 6.98 &&
+      gateExceededAfterAttach.hasSufficientCredits === false &&
+      gateExceededAfterAttach.canGenerate === false,
+    "Adding 3rd photo ($6.98 > $5.00) immediately disables Generate World button"
+  );
+
+  const gateRestoredAfterRemove = evaluateStudioGenerationGate({
+    photoCount: 2,
+    userCredits: 5.0,
+    creditsLoaded: true,
+    isUploading: false,
+    isGenerating: false,
+  });
+  assert(
+    gateRestoredAfterRemove.estimatedCost === 3.49 &&
+      gateRestoredAfterRemove.hasSufficientCredits === true &&
+      gateRestoredAfterRemove.canGenerate === true,
+    "Removing 3rd photo back to 2 photos ($3.49 <= $5.00) immediately re-enables Generate World button"
+  );
+
+  const gateZeroBalance = evaluateStudioGenerationGate({
+    photoCount: 2,
+    userCredits: 0.0,
+    creditsLoaded: true,
+    isUploading: false,
+    isGenerating: false,
+  });
+  assert(
+    gateZeroBalance.hasSufficientCredits === false && gateZeroBalance.canGenerate === false,
+    "Zero balance ($0.00) disables Generate World button"
+  );
+
+  const gateBeforeCreditsLoaded = evaluateStudioGenerationGate({
+    photoCount: 2,
+    userCredits: 0.0,
+    creditsLoaded: false,
+    isUploading: false,
+    isGenerating: false,
+  });
+  assert(
+    gateBeforeCreditsLoaded.hasSufficientCredits === true &&
+      gateBeforeCreditsLoaded.canGenerate === false,
+    "Pending credit fetch keeps Generate World button disabled without premature warning"
   );
 
   // -------------------------------------------------------------

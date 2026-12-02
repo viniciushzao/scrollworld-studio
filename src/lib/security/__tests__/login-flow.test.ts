@@ -31,6 +31,10 @@ import { createOAuthState, verifyOAuthState, reconcileOAuthUser } from "../oauth
 import { UserRepository } from "@/lib/db/user-repository";
 import { AccountRepository } from "@/lib/db/account-repository";
 import { middleware } from "@/middleware";
+import {
+  createSocialAuthRecoveryController,
+  SOCIAL_AUTH_TIMINGS,
+} from "@/components/auth/social-auth-recovery";
 
 async function runLoginTestSuite() {
   console.log("==================================================");
@@ -471,6 +475,10 @@ async function runLoginTestSuite() {
     "GET /api/auth/oauth/google constructs valid Google OAuth URL when configured"
   );
   assert(
+    configuredOAuthRes.headers.get("cache-control") === "private, no-store, max-age=0",
+    "GET /api/auth/oauth/google sets Cache-Control: private, no-store, max-age=0"
+  );
+  assert(
     stateCookie !== undefined && stateCookie.value.length > 20,
     "GET /api/auth/oauth/google sets secure anti-CSRF oauth_state cookie"
   );
@@ -770,6 +778,168 @@ async function runLoginTestSuite() {
     publicRes.status === 200,
     "Middleware permits anonymous visitor on public home page with zero breakage"
   );
+
+  // -------------------------------------------------------------
+  // 8. Social Auth Navigation & Browser Back Recovery (Google & GitHub)
+  // -------------------------------------------------------------
+  console.log("\n[8] Testing Social Auth BFCache / Back-Button Recovery...");
+  let fakeNow = 10_000;
+  let scheduledCallback: (() => void) | null = null;
+  const triggerScheduledTimeout = () => {
+    const fn = scheduledCallback;
+    scheduledCallback = null;
+    fn?.();
+  };
+  let bfCacheChecks = 0;
+  const navigatedUrls: string[] = [];
+  const uiState = {
+    isLoading: false,
+    loadingType: null as string | null,
+    startedAtMs: null as number | null,
+    errorMessage: "old-error" as string | null,
+  };
+
+  const controller = createSocialAuthRecoveryController({
+    getState: () => ({
+      isLoading: uiState.isLoading,
+      loadingType: uiState.loadingType,
+      startedAtMs: uiState.startedAtMs,
+    }),
+    setState: (patch) => {
+      if (patch.isLoading !== undefined) uiState.isLoading = patch.isLoading;
+      if (patch.loadingType !== undefined) uiState.loadingType = patch.loadingType;
+      if (patch.startedAtMs !== undefined) uiState.startedAtMs = patch.startedAtMs;
+      if (patch.errorMessage !== undefined) uiState.errorMessage = patch.errorMessage;
+    },
+    navigateTo: (url) => {
+      navigatedUrls.push(url);
+    },
+    onBFCacheRestore: () => {
+      bfCacheChecks++;
+    },
+    now: () => fakeNow,
+    scheduleTimeout: (cb) => {
+      scheduledCallback = cb;
+      return 1 as unknown as ReturnType<typeof setTimeout>;
+    },
+    clearScheduledTimeout: () => {
+      scheduledCallback = null;
+    },
+  });
+
+  // 8.1 Click Google -> sets loadingType=social_google, clears error, blocks double-click race
+  const startedGoogle = controller.start("google", "/studio");
+  const blockedDoubleClickGithub = controller.start("github", "/studio");
+  assert(
+    startedGoogle === true &&
+      blockedDoubleClickGithub === false &&
+      uiState.isLoading === true &&
+      uiState.loadingType === "social_google" &&
+      uiState.errorMessage === null &&
+      navigatedUrls.length === 1 &&
+      navigatedUrls[0] === "/api/auth/oauth/google?callbackUrl=%2Fstudio",
+    "Google OAuth click locks double-clicks while navigating and clears prior errors"
+  );
+
+  // 8.2 Browser Back button (pageshow with persisted=true from BFCache) -> resets both buttons & re-checks auth
+  controller.handlePageShow(true);
+  assert(
+    uiState.isLoading === false &&
+      uiState.loadingType === null &&
+      bfCacheChecks === 1,
+    "Browser Back from Google OAuth (pageshow persisted) unlocks Google & GitHub buttons"
+  );
+
+  // 8.3 Immediately switching to GitHub after returning from Google -> succeeds cleanly
+  fakeNow = 20_000;
+  const startedGithub = controller.start("github", "/dashboard");
+  assert(
+    startedGithub === true &&
+      uiState.isLoading === true &&
+      uiState.loadingType === "social_github" &&
+      navigatedUrls[1] === "/api/auth/oauth/github?callbackUrl=%2Fdashboard",
+    "User can immediately launch GitHub OAuth after returning from Google"
+  );
+
+  // 8.4 Mobile / WebView visibility return (visibilitychange -> visible after threshold) unlocks GitHub
+  fakeNow = 20_000 + SOCIAL_AUTH_TIMINGS.VISIBILITY_RETURN_THRESHOLD_MS + 50;
+  controller.handleVisibilityChange("visible");
+  assert(
+    uiState.isLoading === false && uiState.loadingType === null,
+    "visibilitychange return unlocks GitHub & Google buttons"
+  );
+
+  // 8.5 Safety timeout recovery when user aborts navigation via Esc / Stop button
+  fakeNow = 30_000;
+  controller.start("google", "/studio");
+  assert(
+    uiState.isLoading === true && scheduledCallback !== null,
+    "Safety recovery timer scheduled on social OAuth navigation"
+  );
+  triggerScheduledTimeout();
+  assert(
+    uiState.isLoading === false && uiState.loadingType === null,
+    "Safety timeout unlocks buttons if browser navigation stalls or gets aborted"
+  );
+
+  // 8.6 Non-social form submission ('credentials') is never aborted by focus/pageshow recovery
+  uiState.isLoading = true;
+  uiState.loadingType = "credentials";
+  uiState.startedAtMs = null;
+  controller.handlePageShow(false);
+  controller.handleFocus();
+  assert(
+    uiState.isLoading === true && uiState.loadingType === "credentials",
+    "Non-social credentials/register submit loading state stays intact during recovery events"
+  );
+
+  // 8.7 Denied OAuth callback clears oauth_state cookie & sets private no-store Cache-Control
+  assert(
+    deniedCallbackRes.headers.get("cache-control") === "private, no-store, max-age=0",
+    "GET /api/auth/callback/google denial redirect sets Cache-Control: private, no-store, max-age=0"
+  );
+
+  // 8.8 Proxy / Docker HOSTNAME=0.0.0.0:3000 regression guard on OAuth Callback & Middleware (GitHub & Google)
+  const prevNextAuthUrl = process.env.NEXTAUTH_URL;
+  process.env.NEXTAUTH_URL = "https://orbitflow.space";
+  const bindZeroGithubCallbackReq = new NextRequest(
+    "https://0.0.0.0:3000/api/auth/callback/github?error=access_denied",
+    { method: "GET" }
+  );
+  const bindZeroGithubCallbackRes = await oauthCallbackHandler(bindZeroGithubCallbackReq, {
+    params: Promise.resolve({ provider: "github" }),
+  });
+  const bindZeroGithubLoc = bindZeroGithubCallbackRes.headers.get("location");
+  assert(
+    bindZeroGithubLoc === "https://orbitflow.space/login?error=OAuthAccessDenied&provider=github",
+    `GitHub callback with internal 0.0.0.0:3000 request URL redirects to https://orbitflow.space (got: ${bindZeroGithubLoc})`
+  );
+
+  const bindZeroGoogleCallbackReq = new NextRequest(
+    "https://0.0.0.0:3000/api/auth/callback/google?code=123&state=invalid",
+    { method: "GET" }
+  );
+  const bindZeroGoogleCallbackRes = await oauthCallbackHandler(bindZeroGoogleCallbackReq, {
+    params: Promise.resolve({ provider: "google" }),
+  });
+  const bindZeroGoogleLoc = bindZeroGoogleCallbackRes.headers.get("location");
+  assert(
+    bindZeroGoogleLoc === "https://orbitflow.space/login?error=OAuthStateMismatch&provider=google",
+    `Google callback with internal 0.0.0.0:3000 request URL redirects to https://orbitflow.space (got: ${bindZeroGoogleLoc})`
+  );
+
+  const bindZeroLogoutReq = new NextRequest("https://0.0.0.0:3000/api/auth/logout", { method: "GET" });
+  const bindZeroLogoutRes = await logoutGetHandler(bindZeroLogoutReq);
+  const bindZeroLogoutLoc = bindZeroLogoutRes.headers.get("location");
+  assert(
+    bindZeroLogoutLoc === "https://orbitflow.space/",
+    `GET /api/auth/logout with internal 0.0.0.0:3000 request URL redirects to https://orbitflow.space/ (got: ${bindZeroLogoutLoc})`
+  );
+  if (prevNextAuthUrl !== undefined) {
+    process.env.NEXTAUTH_URL = prevNextAuthUrl;
+  } else {
+    delete process.env.NEXTAUTH_URL;
+  }
 
   // -------------------------------------------------------------
   // Test Summary

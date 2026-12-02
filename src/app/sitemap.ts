@@ -24,13 +24,19 @@ export default function sitemap(): SitemapEntry[] {
       priority: 0.9,
     },
     {
-      url: canonicalUrl("/studio"),
+      url: canonicalUrl("/login"),
       lastModified,
-      changeFrequency: "weekly",
-      priority: 0.9,
+      changeFrequency: "monthly",
+      priority: 0.3,
     },
     {
-      url: canonicalUrl("/login"),
+      url: canonicalUrl("/termos"),
+      lastModified,
+      changeFrequency: "monthly",
+      priority: 0.3,
+    },
+    {
+      url: canonicalUrl("/privacidade"),
       lastModified,
       changeFrequency: "monthly",
       priority: 0.3,

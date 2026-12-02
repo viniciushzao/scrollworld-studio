@@ -83,7 +83,7 @@ async function runGdprSuite() {
       "application/json; charset=utf-8"
     );
     assert(
-      res.headers.get("content-disposition")?.includes("scrollworld-data-export-"),
+      res.headers.get("content-disposition")?.includes("orbitflow-space-data-export-"),
       "Export returns file attachment header"
     );
 

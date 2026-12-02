@@ -7,6 +7,8 @@ import {
   beginPrimaryVideoLoad,
   beginTransientVideoLoad,
   evictVideoBlob,
+  hasVerifiedPersistentVideoBlob,
+  isFastNetworkForDirectHd,
   isSaveDataEnabled,
   isVideoCachedPersisted,
   PreloadSubscription,
@@ -184,10 +186,13 @@ export function useScrollScrubVideo({
     const hdRawUrl = deviceMode === "mobile" ? (hdMobileSrc ?? "") : (hdDesktopSrc ?? "");
     if (!initialRawUrl) return;
 
-    const startDirectlyInHd = Boolean(
-      hdRawUrl && hdRawUrl !== initialRawUrl && !isSaveDataEnabled() && isVideoCachedPersisted(hdRawUrl)
+    const preferDirectHd = Boolean(
+      hdRawUrl &&
+        hdRawUrl !== initialRawUrl &&
+        !isSaveDataEnabled() &&
+        ((isPrimary && isFastNetworkForDirectHd()) || isVideoCachedPersisted(hdRawUrl))
     );
-    const primaryBootRawUrl = startDirectlyInHd ? hdRawUrl : initialRawUrl;
+    const primaryBootRawUrl = preferDirectHd ? hdRawUrl : initialRawUrl;
 
     let cancelled = false;
     let activeRawUrl = primaryBootRawUrl;
@@ -540,7 +545,16 @@ export function useScrollScrubVideo({
         await waitForPrimaryVideoReady();
       }
       if (cancelled) return;
-      await attachSourceUrl(primaryBootRawUrl);
+      let bootUrl = primaryBootRawUrl;
+      if (
+        bootUrl === hdRawUrl &&
+        !(isPrimary && isFastNetworkForDirectHd()) &&
+        !(await hasVerifiedPersistentVideoBlob(hdRawUrl))
+      ) {
+        bootUrl = initialRawUrl;
+      }
+      if (cancelled) return;
+      await attachSourceUrl(bootUrl);
     })();
 
     return () => {

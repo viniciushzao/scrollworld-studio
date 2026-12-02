@@ -25,12 +25,22 @@ export function SocialAuthButtons({
       <div className="grid grid-cols-2 gap-2.5 mb-5">
         <button
           type="button"
-          onClick={() => onSocialLogin("google")}
-          disabled={isLoading}
-          className="flex items-center justify-center gap-2 h-10 px-3 rounded-xl border border-black/[0.08] dark:border-white/[0.1] bg-white dark:bg-white/[0.04] hover:bg-black/[0.03] dark:hover:bg-white/[0.08] text-xs font-medium text-[#1d1d1f] dark:text-[#f5f5f7] transition-all cursor-pointer disabled:opacity-60"
+          onClick={() => {
+            if (!isLoading) onSocialLogin("google");
+          }}
+          aria-disabled={isLoading}
+          aria-busy={loadingType === "social_google"}
+          className={`flex items-center justify-center gap-2 h-10 px-3 rounded-xl border border-black/[0.08] dark:border-white/[0.1] bg-white dark:bg-white/[0.04] text-xs font-medium text-[#1d1d1f] dark:text-[#f5f5f7] transition-all ${
+            isLoading
+              ? "opacity-60 cursor-not-allowed"
+              : "cursor-pointer hover:bg-black/[0.03] dark:hover:bg-white/[0.08]"
+          }`}
         >
           {loadingType === "social_google" ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-[#0077b6] dark:text-[#00f3ff]" />
+            <Loader2
+              aria-hidden="true"
+              className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none text-[#0077b6] dark:text-[#00f3ff]"
+            />
           ) : (
             <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" aria-hidden="true">
               <path
@@ -56,12 +66,22 @@ export function SocialAuthButtons({
 
         <button
           type="button"
-          onClick={() => onSocialLogin("github")}
-          disabled={isLoading}
-          className="flex items-center justify-center gap-2 h-10 px-3 rounded-xl border border-black/[0.08] dark:border-white/[0.1] bg-white dark:bg-white/[0.04] hover:bg-black/[0.03] dark:hover:bg-white/[0.08] text-xs font-medium text-[#1d1d1f] dark:text-[#f5f5f7] transition-all cursor-pointer disabled:opacity-60"
+          onClick={() => {
+            if (!isLoading) onSocialLogin("github");
+          }}
+          aria-disabled={isLoading}
+          aria-busy={loadingType === "social_github"}
+          className={`flex items-center justify-center gap-2 h-10 px-3 rounded-xl border border-black/[0.08] dark:border-white/[0.1] bg-white dark:bg-white/[0.04] text-xs font-medium text-[#1d1d1f] dark:text-[#f5f5f7] transition-all ${
+            isLoading
+              ? "opacity-60 cursor-not-allowed"
+              : "cursor-pointer hover:bg-black/[0.03] dark:hover:bg-white/[0.08]"
+          }`}
         >
           {loadingType === "social_github" ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-[#0077b6] dark:text-[#00f3ff]" />
+            <Loader2
+              aria-hidden="true"
+              className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none text-[#0077b6] dark:text-[#00f3ff]"
+            />
           ) : (
             <svg className="h-3.5 w-3.5 fill-current" viewBox="0 0 24 24" aria-hidden="true">
               <path

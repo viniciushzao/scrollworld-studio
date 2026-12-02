@@ -240,18 +240,13 @@ export function getClientIp(req: Request): string {
     }
   }
 
-  if (cfConnectingIp && IPV4_OR_IPV6_REGEX.test(cfConnectingIp.trim())) {
-    return cfConnectingIp.trim();
-  }
-
   return "127.0.0.1";
 }
 
 export function getClientIdentifier(req: Request, explicitUserId?: string): string {
   const ip = getClientIp(req);
-  const userId = explicitUserId || req.headers.get("x-user-id");
-  if (userId && userId.trim().length > 0) {
-    return `u:${userId.trim()}:${ip}`;
+  if (explicitUserId && explicitUserId.trim().length > 0) {
+    return `u:${explicitUserId.trim()}:${ip}`;
   }
   return ip;
 }

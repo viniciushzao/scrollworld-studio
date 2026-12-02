@@ -9,10 +9,12 @@
  */
 
 import * as crypto from "crypto";
+import { BoundedMap } from "@/lib/db/BoundedMap";
 import { UserRepository, DBUser } from "@/lib/db/user-repository";
 import { AccountRepository, DBAccount } from "@/lib/db/account-repository";
 import { CreditRepository } from "@/lib/db/credit-repository";
 import { sanitizeCallbackUrl, getAuthSecret, base64UrlEncode, base64UrlDecode } from "@/lib/security/auth";
+import { resolvePublicBaseUrl } from "@/lib/security/public-url";
 import {
   OAuthProvider,
   OAuthConfigStatus,
@@ -43,34 +45,7 @@ export {
  * and ignores incoming request headers to prevent Host/redirect_uri poisoning.
  */
 export function getAppBaseUrl(req?: Request): string {
-  if (process.env.NEXTAUTH_URL) {
-    return process.env.NEXTAUTH_URL.replace(/\/+$/, "");
-  }
-  if (process.env.APP_URL) {
-    return process.env.APP_URL.replace(/\/+$/, "");
-  }
-  if (process.env.NEXT_PUBLIC_APP_URL) {
-    return process.env.NEXT_PUBLIC_APP_URL.replace(/\/+$/, "");
-  }
-
-  // In production, NEVER trust x-forwarded-host or host headers to prevent redirect_uri poisoning
-  if (process.env.NODE_ENV === "production") {
-    return "https://orbitflow.space";
-  }
-
-  if (req) {
-    const rawHost = req.headers.get("x-forwarded-host") || req.headers.get("host");
-    const proto = req.headers.get("x-forwarded-proto") || "http";
-    if (rawHost) {
-      // Strip potentially malicious characters, newlines or spaces from host header
-      const cleanHost = rawHost.replace(/[^a-zA-Z0-9.:_-]/g, "");
-      if (cleanHost) {
-        return `${proto}://${cleanHost}`;
-      }
-    }
-  }
-
-  return "http://localhost:3000";
+  return resolvePublicBaseUrl(req);
 }
 
 /**
@@ -79,6 +54,28 @@ export function getAppBaseUrl(req?: Request): string {
 export function getOAuthRedirectUri(provider: OAuthProvider, req?: Request): string {
   const baseUrl = getAppBaseUrl(req);
   return `${baseUrl}/api/auth/callback/${provider}`;
+}
+
+const OAUTH_STATE_TTL_MS = 15 * 60 * 1000;
+const consumedOAuthNonces = new BoundedMap<string, number>(5000);
+
+/**
+ * Consumes an OAuth state nonce atomically (single-use anti-replay protection).
+ * Returns false if the nonce was already consumed and has not yet expired.
+ */
+export function consumeOAuthStateNonce(nonce: string): boolean {
+  const cleanNonce = nonce.trim();
+  if (!cleanNonce) return false;
+  const now = Date.now();
+  const existingExp = consumedOAuthNonces.get(cleanNonce);
+  if (existingExp !== undefined) {
+    if (now <= existingExp) {
+      return false;
+    }
+    consumedOAuthNonces.delete(cleanNonce);
+  }
+  consumedOAuthNonces.set(cleanNonce, now + OAUTH_STATE_TTL_MS);
+  return true;
 }
 
 /**

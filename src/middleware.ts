@@ -7,8 +7,10 @@ import {
   UserRole,
   hasMinimumRole,
   sanitizeCallbackUrl,
+  SESSION_COOKIES,
 } from "@/lib/security/auth";
 import { enforceVerifiedEmailGuard } from "@/lib/security/require-verified-email.middleware";
+import { buildPublicUrl } from "@/lib/security/public-url";
 
 /**
  * Next.js Edge Route Guard & Identity Injection Middleware (ADR-002 & ADR-003)
@@ -44,6 +46,9 @@ const PROTECTED_ROUTES: RouteProtection[] = [
   { path: "/api/credits", isApi: true, minRole: "CREATOR" },
   { path: "/api/upload", isApi: true, minRole: "CREATOR" },
   { path: "/api/billing", isApi: true, minRole: "CREATOR" },
+  { path: "/api/consent", isApi: true, minRole: "CREATOR" },
+  { path: "/api/me", isApi: true, minRole: "CREATOR" },
+  { path: "/api/dsar/automated-review", isApi: true, minRole: "CREATOR" },
 ];
 
 const PUBLIC_API_EXEMPTIONS = [
@@ -150,12 +155,22 @@ export async function middleware(request: NextRequest) {
   ) {
     if (authUser?.status === "BLOQUEADO") {
       const res = NextResponse.next({ request: { headers: requestHeaders } });
-      res.cookies.delete("authjs.session-token");
-      res.cookies.delete("__Secure-authjs.session-token");
+      const isProd = process.env.NODE_ENV === "production";
+      for (const name of SESSION_COOKIES) {
+        res.cookies.set({
+          name,
+          value: "",
+          httpOnly: true,
+          secure: name.startsWith("__Secure-") || isProd,
+          sameSite: "lax",
+          path: "/",
+          maxAge: 0,
+        });
+      }
       return res;
     }
     if (authUser?.status === "PENDENTE") {
-      const verifyUrl = new URL("/verify-email", request.url);
+      const verifyUrl = buildPublicUrl("/verify-email", request);
       if (authUser.email) {
         verifyUrl.searchParams.set("email", authUser.email);
       }
@@ -163,7 +178,7 @@ export async function middleware(request: NextRequest) {
     }
     const rawCallback = request.nextUrl.searchParams.get("callbackUrl");
     const safeTarget = sanitizeCallbackUrl(rawCallback, "/studio");
-    return NextResponse.redirect(new URL(safeTarget, request.url));
+    return NextResponse.redirect(buildPublicUrl(safeTarget, request));
   }
 
   // 4. Access Control Enforcement for Protected Routes
@@ -191,7 +206,7 @@ export async function middleware(request: NextRequest) {
         );
       }
 
-      const loginUrl = new URL("/login", request.url);
+      const loginUrl = buildPublicUrl("/login", request);
       const originalDestination = request.nextUrl.pathname + request.nextUrl.search;
       loginUrl.searchParams.set("callbackUrl", sanitizeCallbackUrl(originalDestination, "/studio"));
       return NextResponse.redirect(loginUrl);
@@ -230,7 +245,7 @@ export async function middleware(request: NextRequest) {
       }
 
       // Non-admin visiting /admin -> redirect to /studio
-      return NextResponse.redirect(new URL("/studio", request.url));
+      return NextResponse.redirect(buildPublicUrl("/studio", request));
     }
   }
 

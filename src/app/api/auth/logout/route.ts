@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { extractTokenFromRequest, SESSION_COOKIES, verifyAuthToken } from "@/lib/security/auth";
+import { buildPublicUrl } from "@/lib/security/public-url";
 import { revokeTokenSignatureAsync } from "@/lib/security/session-revocation-store";
 import "@/lib/security/session-revocation-redis";
 
@@ -56,7 +57,7 @@ export async function POST(request: NextRequest) {
 export async function GET(request: Request) {
   await revokeRequestToken(request);
 
-  const url = new URL("/", request.url);
+  const url = buildPublicUrl("/", request);
   const response = NextResponse.redirect(url);
 
   const isProduction = process.env.NODE_ENV === "production";

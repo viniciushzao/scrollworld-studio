@@ -79,38 +79,50 @@ export function PricingSection({ id = "pricing" }: PricingProps) {
           </p>
 
           <div className="pt-4 grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr] items-center justify-center gap-2.5 sm:gap-4 max-w-xl mx-auto">
-            <span
-              className={`text-xs sm:text-sm font-medium cursor-pointer sm:text-right ${
+            <button
+              type="button"
+              onClick={() => setBillingInterval("month")}
+              className={`text-xs sm:text-sm font-medium cursor-pointer justify-self-center sm:justify-self-end sm:text-right transition-colors ${
                 billingInterval === "month"
                   ? "text-[#1d1d1f] dark:text-white"
-                  : "text-[#6e6e73] dark:text-[#86868b]"
+                  : "text-[#6e6e73] dark:text-[#a1a1aa] hover:text-[#1d1d1f] dark:hover:text-zinc-200"
               }`}
-              onClick={() => setBillingInterval("month")}
             >
               {p.monthly}
-            </span>
+            </button>
             <button
               type="button"
               role="switch"
               aria-checked={billingInterval === "year"}
+              aria-label={p.annual}
               onClick={() => setBillingInterval(billingInterval === "month" ? "year" : "month")}
-              className={`relative justify-self-center inline-flex h-7 w-13 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-[#2997ff] ${billingInterval === "year" ? "bg-[#2997ff] dark:bg-[#00f3ff]" : "bg-zinc-300 dark:bg-zinc-700"}`}
+              className={`relative justify-self-center inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full p-1 ring-1 ring-inset transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0071e3] dark:focus-visible:ring-[#00f3ff] focus-visible:ring-offset-2 focus-visible:ring-offset-background ${
+                billingInterval === "year"
+                  ? "bg-[#0071e3] ring-[#0071e3] dark:bg-[#00f3ff] dark:ring-[#00f3ff]"
+                  : "bg-[#d2d2d7] ring-black/10 dark:bg-zinc-700 dark:ring-white/15"
+              }`}
             >
-              <span className={`pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow-lg transition duration-200 ${billingInterval === "year" ? "translate-x-6" : "translate-x-0"}`} />
+              <span
+                aria-hidden="true"
+                className={`pointer-events-none block h-5 w-5 rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.3)] ring-1 ring-black/5 transition-transform duration-200 ${
+                  billingInterval === "year" ? "translate-x-5" : "translate-x-0"
+                }`}
+              />
             </button>
-            <span
-              className={`text-xs sm:text-sm font-medium inline-flex items-center justify-center sm:justify-start gap-1.5 cursor-pointer ${
+            <button
+              type="button"
+              onClick={() => setBillingInterval("year")}
+              className={`text-xs sm:text-sm font-medium inline-flex items-center justify-center sm:justify-start justify-self-center sm:justify-self-start gap-1.5 cursor-pointer transition-colors ${
                 billingInterval === "year"
                   ? "text-[#1d1d1f] dark:text-white"
-                  : "text-[#6e6e73] dark:text-[#86868b]"
+                  : "text-[#6e6e73] dark:text-[#a1a1aa] hover:text-[#1d1d1f] dark:hover:text-zinc-200"
               }`}
-              onClick={() => setBillingInterval("year")}
             >
               <span>{p.annual}</span>
               <span className="text-[10px] sm:text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 rounded-full whitespace-nowrap">
                 {p.annualSaveBadge}
               </span>
-            </span>
+            </button>
           </div>
           {errorMessage && <div className="mt-4 p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-600 dark:text-red-400 text-xs max-w-md mx-auto">{errorMessage}</div>}
         </div>

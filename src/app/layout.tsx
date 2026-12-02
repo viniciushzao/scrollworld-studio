@@ -4,6 +4,7 @@ import "./globals.css";
 import { AppShell } from "@/components/layout/AppShell";
 import { ThemeProvider } from "@/lib/theme/context";
 import { TrackingScripts } from "@/components/analytics/TrackingScripts";
+import { SITE_TITLE_DEFAULT, SITE_TITLE_TEMPLATE } from "@/constants/seo";
 
 export const viewport = {
   width: "device-width",
@@ -30,7 +31,10 @@ const inter = Inter({
 
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000"),
-  title: "Orbit Flow Space | 60 FPS Native • Free-Roaming Camera",
+  title: {
+    default: SITE_TITLE_DEFAULT,
+    template: SITE_TITLE_TEMPLATE,
+  },
   description:
     "Orbit Flow Space generates continuous frame-locked 60 FPS interactive video worlds with generative AI, zero buffering, and instant scroll-driven playback.",
 };
@@ -96,6 +100,20 @@ export default function RootLayout({
               } catch (e) {}
             `,
           }}
+        />
+        <link
+          rel="preload"
+          href="/generated/samsung_s26_desktop_hd.mp4?v=hd60-v4"
+          as="fetch"
+          crossOrigin="anonymous"
+          media="(min-width: 768px)"
+        />
+        <link
+          rel="preload"
+          href="/generated/samsung_s26_mobile_hd.mp4?v=hd60-v4"
+          as="fetch"
+          crossOrigin="anonymous"
+          media="(max-width: 767px)"
         />
       </head>
       <body>

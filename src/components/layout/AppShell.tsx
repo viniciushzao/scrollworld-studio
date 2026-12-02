@@ -9,6 +9,8 @@ import { OrbitFlowIcon, OrbitFlowLogo } from "@/components/brand/OrbitFlowLogo";
 import { LanguageSwitcher } from "./LanguageSwitcher";
 import { ThemeToggle } from "./ThemeToggle";
 import { UserNav, useSessionUser } from "./UserNav";
+import { LegalModalProvider, LegalHyperlink } from "@/components/legal/LegalModalContext";
+import { ConsentBanner } from "@/components/privacy/ConsentBanner";
 
 function MobileNav({ isAdmin }: { isAdmin: boolean }) {
   const { dict } = useTranslation();
@@ -196,8 +198,22 @@ function Footer() {
           <span className="hidden sm:inline" aria-hidden="true">•</span>
           <span>{dict.footer.tagline}</span>
         </div>
-        <div className="flex items-center justify-center sm:justify-end gap-4 text-[#6e6e73] dark:text-[#86868b] text-[11px] font-mono">
+        <div className="flex flex-wrap items-center justify-center sm:justify-end gap-4 text-[#6e6e73] dark:text-[#86868b] text-[11px] font-mono">
           <span>{dict.footer.sub}</span>
+          <div className="flex items-center gap-3 font-sans text-xs">
+            <LegalHyperlink
+              tab="terms"
+              className="hover:text-[#1d1d1f] dark:hover:text-white underline underline-offset-2 transition-colors cursor-pointer"
+            >
+              {dict.auth.terms}
+            </LegalHyperlink>
+            <LegalHyperlink
+              tab="privacy"
+              className="hover:text-[#1d1d1f] dark:hover:text-white underline underline-offset-2 transition-colors cursor-pointer"
+            >
+              {dict.auth.privacy}
+            </LegalHyperlink>
+          </div>
         </div>
       </div>
     </footer>
@@ -207,11 +223,14 @@ function Footer() {
 export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <I18nProvider>
-      <div className="min-h-screen bg-background text-foreground antialiased flex flex-col font-sans">
-        <Header />
-        <main className="flex-1 flex flex-col">{children}</main>
-        <Footer />
-      </div>
+      <LegalModalProvider>
+        <div className="min-h-screen bg-background text-foreground antialiased flex flex-col font-sans">
+          <Header />
+          <main className="flex-1 flex flex-col">{children}</main>
+          <Footer />
+          <ConsentBanner />
+        </div>
+      </LegalModalProvider>
     </I18nProvider>
   );
 }
