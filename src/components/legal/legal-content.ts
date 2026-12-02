@@ -27,7 +27,7 @@ const PT_BR_LEGAL: LegalDocumentBundle = {
   lastUpdatedLabel: "Última atualização",
   lastUpdatedDate: "02 de dezembro de 2026",
   contactLabel: "Contato e Encarregado de Dados (DPO)",
-  contactEmail: "admin_@orbitflow.space",
+  contactEmail: "support_@orbitflow.space",
   termsSections: [
     {
       title: "1. Aceitação e Elegibilidade",
@@ -119,7 +119,7 @@ const PT_BR_LEGAL: LegalDocumentBundle = {
       items: [
         "Portabilidade, Correção e Revisão: você pode solicitar a exportação de seus dados em JSON, atualizar informações de perfil e pedir revisão de decisões automatizadas diretamente pelos canais autenticados da plataforma ou pelo e-mail de privacidade.",
         "Exclusão, Revogação e Denúncias: você pode revogar consentimentos opcionais, solicitar a exclusão definitiva da conta e enviar denúncias de conteúdo abusivo envolvendo menores (Arts. 28–30 do ECA Digital).",
-        "Para dúvidas de privacidade, exercício de direitos ou contato com o Encarregado (DPO), escreva para admin_@orbitflow.space.",
+        "Para dúvidas de privacidade, exercício de direitos ou contato com o Encarregado (DPO), escreva para support_@orbitflow.space.",
       ],
     },
   ],
@@ -133,7 +133,7 @@ const EN_LEGAL: LegalDocumentBundle = {
   lastUpdatedLabel: "Last updated",
   lastUpdatedDate: "December 2, 2026",
   contactLabel: "Privacy & DPO Contact",
-  contactEmail: "admin_@orbitflow.space",
+  contactEmail: "support_@orbitflow.space",
   termsSections: [
     {
       title: "1. Acceptance and Eligibility",
@@ -225,7 +225,7 @@ const EN_LEGAL: LegalDocumentBundle = {
       items: [
         "Portability, Correction & Review: you may request a JSON export of your personal data, update your profile details, and request human review of automated decisions through our authenticated account channels or privacy email.",
         "Erasure, Consent Revocation & Safety Reporting: you may revoke optional consent, permanently erase your account and stored media, and submit minor-safety content reports.",
-        "Privacy & DPO contact: admin_@orbitflow.space.",
+        "Privacy & DPO contact: support_@orbitflow.space.",
       ],
     },
   ],
@@ -239,7 +239,7 @@ const ZH_CN_LEGAL: LegalDocumentBundle = {
   lastUpdatedLabel: "最后更新",
   lastUpdatedDate: "2026年12月2日",
   contactLabel: "隐私与数据保护官 (DPO) 联系邮箱",
-  contactEmail: "admin_@orbitflow.space",
+  contactEmail: "support_@orbitflow.space",
   termsSections: [
     {
       title: "1. 条款接受与使用资格",
@@ -321,7 +321,7 @@ const ZH_CN_LEGAL: LegalDocumentBundle = {
       title: "6. 用户权利（GDPR / LGPD / ECA Digital）",
       items: [
         "数据导出、更正与人工复核：您可通过平台已认证账户功能或隐私邮箱申请导出 JSON 格式个人数据、更新个人资料或申请自动化决策人工复核。",
-        "撤回同意、账号注销与安全举报：您可随时撤回可选同意、永久删除账户及存储媒体，并提交涉未成年人违规内容举报。联系邮箱：admin_@orbitflow.space。",
+        "撤回同意、账号注销与安全举报：您可随时撤回可选同意、永久删除账户及存储媒体，并提交涉未成年人违规内容举报。联系邮箱：support_@orbitflow.space。",
       ],
     },
   ],

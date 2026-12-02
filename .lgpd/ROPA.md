@@ -1,7 +1,7 @@
 # Registro das Operações de Tratamento (ROPA — Art. 37 LGPD)
 
 **Controlador**: Orbit Flow Space (`https://orbitflow.space`)
-**Contato / Encarregado**: `admin_@orbitflow.space` (`[CHECKPOINT: validar representante nominal]`)
+**Contato / Encarregado**: `support_@orbitflow.space` (`[CHECKPOINT: validar representante nominal]`)
 **Versão**: `v1.1` (2026-12-01)
 
 | ID | Operação | Finalidade | Base Legal | Categorias de Dados | Titulares | Compartilhamento / País | Retenção | Segurança |
