@@ -115,6 +115,20 @@ export default function RootLayout({
           crossOrigin="anonymous"
           media="(max-width: 767px)"
         />
+        <link
+          rel="prefetch"
+          href="/generated/commercial/videos/commercial_full_desktop_hd.mp4?v=hd60-v4"
+          as="fetch"
+          crossOrigin="anonymous"
+          media="(min-width: 768px)"
+        />
+        <link
+          rel="prefetch"
+          href="/generated/commercial/videos/commercial_full_mobile_hd.mp4?v=hd60-v4"
+          as="fetch"
+          crossOrigin="anonymous"
+          media="(max-width: 767px)"
+        />
       </head>
       <body>
         <TrackingScripts />

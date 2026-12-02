@@ -190,7 +190,7 @@ export function useScrollScrubVideo({
       hdRawUrl &&
         hdRawUrl !== initialRawUrl &&
         !isSaveDataEnabled() &&
-        ((isPrimary && isFastNetworkForDirectHd()) || isVideoCachedPersisted(hdRawUrl))
+        (isFastNetworkForDirectHd() || isVideoCachedPersisted(hdRawUrl))
     );
     const primaryBootRawUrl = preferDirectHd ? hdRawUrl : initialRawUrl;
 
@@ -548,7 +548,7 @@ export function useScrollScrubVideo({
       let bootUrl = primaryBootRawUrl;
       if (
         bootUrl === hdRawUrl &&
-        !(isPrimary && isFastNetworkForDirectHd()) &&
+        !isFastNetworkForDirectHd() &&
         !(await hasVerifiedPersistentVideoBlob(hdRawUrl))
       ) {
         bootUrl = initialRawUrl;
