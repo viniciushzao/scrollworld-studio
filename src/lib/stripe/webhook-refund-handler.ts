@@ -46,13 +46,23 @@ export async function handleChargeRefunded(charge: Stripe.Charge): Promise<Refun
   }
 
   if (!targetUser) {
-    console.warn(`[Stripe Webhook] charge.refunded: User not found for charge ${charge.id}`);
-    return { handled: false, message: "Target user not found" };
+    throw new Error(`[Stripe Webhook] charge.refunded: User not found for charge ${charge.id}`);
   }
 
   // Extract latest individual refund to process exact delta rather than cumulative amount
-  const latestRefund = charge.refunds?.data?.[0];
-  const refundId = latestRefund?.id || `ref_${Date.now()}`;
+  let latestRefund = charge.refunds?.data?.[0];
+  if (!latestRefund?.id && charge.id) {
+    try {
+      const stripe = getStripeClient();
+      if (typeof stripe.refunds?.list === "function") {
+        const refunds = await stripe.refunds.list({ charge: charge.id, limit: 1 });
+        latestRefund = refunds.data?.[0];
+      }
+    } catch (err: unknown) {
+      console.warn(`[Stripe Webhook] Failed to list refunds for charge ${charge.id}:`, err);
+    }
+  }
+  const refundId = latestRefund?.id || `cum_${charge.amount_refunded ?? charge.amount}`;
   const refundAmountCents = latestRefund?.amount ?? charge.amount_refunded ?? charge.amount;
 
   const creditDeductionAmount = calculateRefundCreditDeduction(refundAmountCents);
@@ -80,8 +90,8 @@ export async function handleChargeRefunded(charge: Stripe.Charge): Promise<Refun
   }
 
   // If refunded charge was associated with a subscription, downgrade role
-  const chargeAny = charge as any;
-  const invoiceId = typeof chargeAny.invoice === "string" ? chargeAny.invoice : chargeAny.invoice?.id;
+  const chargeWithInvoice = charge as Stripe.Charge & { invoice?: string | { id: string } | null };
+  const invoiceId = typeof chargeWithInvoice.invoice === "string" ? chargeWithInvoice.invoice : chargeWithInvoice.invoice?.id;
   if (invoiceId && charge.refunded) {
     const existingUser = await UserRepository.findById(targetUser.id);
     if (existingUser && existingUser.role !== "ADMIN") {
@@ -105,7 +115,10 @@ export async function handleChargeDisputeCreated(dispute: Stripe.Dispute): Promi
       const stripe = getStripeClient();
       const charge = await stripe.charges.retrieve(chargeId);
       customerId = typeof charge.customer === "string" ? charge.customer : charge.customer?.id;
-    } catch {}
+    } catch (err: unknown) {
+      console.error(`[Stripe Webhook] Failed to retrieve charge ${chargeId} for dispute ${dispute.id}:`, err);
+      throw err;
+    }
   }
 
   const targetUser = customerId ? await UserRepository.findByStripeCustomerId(customerId) : null;
@@ -133,7 +146,10 @@ export async function handleChargeDisputeClosed(dispute: Stripe.Dispute): Promis
         const stripe = getStripeClient();
         const charge = await stripe.charges.retrieve(chargeId);
         customerId = typeof charge.customer === "string" ? charge.customer : charge.customer?.id;
-      } catch {}
+      } catch (err: unknown) {
+        console.error(`[Stripe Webhook] Failed to retrieve charge ${chargeId} for closed dispute ${dispute.id}:`, err);
+        throw err;
+      }
     }
     const targetUser = customerId ? await UserRepository.findByStripeCustomerId(customerId) : null;
     if (targetUser && targetUser.status === "BLOQUEADO") {

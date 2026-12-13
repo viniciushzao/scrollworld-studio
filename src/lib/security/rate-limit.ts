@@ -120,6 +120,7 @@ class MemoryRateLimiter {
 
 const globalMemoryLimiter = new MemoryRateLimiter();
 let redisInstance: any = null;
+let redisConnectPromise: Promise<unknown> | null = null;
 
 export function getRedisConnection(): any {
   if (redisInstance) return redisInstance;
@@ -143,11 +144,33 @@ export function getRedisConnection(): any {
     });
     redisInstance.on("end", () => {
       redisInstance = null;
+      redisConnectPromise = null;
     });
     return redisInstance;
   } catch {
     return null;
   }
+}
+
+export async function getReadyRedisConnection(): Promise<ReturnType<typeof getRedisConnection>> {
+  const redis = getRedisConnection();
+  if (!redis) return null;
+  if (redis.status === "ready") return redis;
+  if (redis.status === "wait" && !redisConnectPromise) {
+    redisConnectPromise = Promise.resolve(redis.connect())
+      .catch(() => null)
+      .finally(() => {
+        redisConnectPromise = null;
+      });
+  }
+  if (redisConnectPromise) {
+    try {
+      await redisConnectPromise;
+    } catch {
+      return null;
+    }
+  }
+  return redis.status === "ready" ? redis : null;
 }
 
 export async function checkRateLimit(
@@ -162,7 +185,7 @@ export async function checkRateLimitAsync(
   identifier: string,
   config: RateLimitConfig
 ): Promise<RateLimitResult> {
-  const redis = getRedisConnection();
+  const redis = await getReadyRedisConnection();
   if (!redis) return checkRateLimit(identifier, config);
 
   const prefix = config.prefix ?? "rl:default";

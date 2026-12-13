@@ -35,7 +35,7 @@ export function getStripeClient(): Stripe {
       appInfo: {
         name: "OrbitFlow Studio",
         version: "0.1.0",
-        url: "https://orbitflow.studio",
+        url: "https://orbitflow.space",
       },
     });
   }

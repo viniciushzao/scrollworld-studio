@@ -60,13 +60,14 @@ export async function handleSubscriptionDeleted(
   const { userId, customerId } = await resolveSubscriptionUser(subscription);
 
   if (!userId) {
-    console.warn(`[Stripe Webhook] customer.subscription.deleted without resolvable userId: ${subscription.id}`);
-    return { handled: false, message: "User not found for canceled subscription" };
+    throw new Error(
+      `[Stripe Webhook] customer.subscription.deleted without resolvable userId: ${subscription.id}`
+    );
   }
 
   const existingUser = await UserRepository.findById(userId);
   if (!existingUser) {
-    return { handled: false, message: `User ${userId} not found in database` };
+    throw new Error(`User ${userId} not found in database for deleted subscription ${subscription.id}`);
   }
 
   // Check if customer has another active subscription before demoting role (prevents race condition on upgrade)
@@ -74,13 +75,18 @@ export async function handleSubscriptionDeleted(
   if (customerId) {
     try {
       const stripe = getStripeClient();
-      const otherSubs = await stripe.subscriptions.list({
-        customer: customerId,
-        status: "active",
-        limit: 5,
-      });
-      hasOtherActiveSubscription = otherSubs.data.some((s) => s.id !== subscription.id);
-    } catch {}
+      if (typeof stripe.subscriptions?.list === "function") {
+        const otherSubs = await stripe.subscriptions.list({
+          customer: customerId,
+          status: "active",
+          limit: 5,
+        });
+        hasOtherActiveSubscription = otherSubs.data.some((s) => s.id !== subscription.id);
+      }
+    } catch (err: unknown) {
+      console.error(`[Stripe Webhook] Failed to verify active subscriptions for customer ${customerId}:`, err);
+      throw err;
+    }
   }
 
   if (hasOtherActiveSubscription) {
@@ -107,13 +113,14 @@ export async function handleSubscriptionUpdated(
   const { userId, customerId } = await resolveSubscriptionUser(subscription);
 
   if (!userId) {
-    console.warn(`[Stripe Webhook] customer.subscription.updated without resolvable userId: ${subscription.id}`);
-    return { handled: false, message: "User not found for updated subscription" };
+    throw new Error(
+      `[Stripe Webhook] customer.subscription.updated without resolvable userId: ${subscription.id}`
+    );
   }
 
   const existingUser = await UserRepository.findById(userId);
   if (!existingUser) {
-    return { handled: false, message: `User ${userId} not found in database` };
+    throw new Error(`User ${userId} not found in database for updated subscription ${subscription.id}`);
   }
 
   const status = subscription.status;
@@ -121,12 +128,9 @@ export async function handleSubscriptionUpdated(
   switch (status) {
     case "active":
     case "trialing": {
-      // Ensure user has PRO role and active verification status
+      // Ensure user has PRO role without overriding BLOQUEADO security/dispute locks
       if (existingUser.role !== "ADMIN" && existingUser.role !== "PRO") {
         await UserRepository.updateRole(userId, "PRO");
-      }
-      if (existingUser.status === "BLOQUEADO") {
-        await UserRepository.updateVerificationStatus(userId, "ATIVO");
       }
       break;
     }
@@ -149,13 +153,18 @@ export async function handleSubscriptionUpdated(
       if (customerId) {
         try {
           const stripe = getStripeClient();
-          const otherSubs = await stripe.subscriptions.list({
-            customer: customerId,
-            status: "active",
-            limit: 5,
-          });
-          hasOtherActiveSubscription = otherSubs.data.some((s) => s.id !== subscription.id);
-        } catch {}
+          if (typeof stripe.subscriptions?.list === "function") {
+            const otherSubs = await stripe.subscriptions.list({
+              customer: customerId,
+              status: "active",
+              limit: 5,
+            });
+            hasOtherActiveSubscription = otherSubs.data.some((s) => s.id !== subscription.id);
+          }
+        } catch (err: unknown) {
+          console.error(`[Stripe Webhook] Failed to verify active subscriptions on update for customer ${customerId}:`, err);
+          throw err;
+        }
       }
 
       if (!hasOtherActiveSubscription && existingUser.role !== "ADMIN") {

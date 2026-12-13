@@ -4,6 +4,7 @@
  */
 
 import Stripe from "stripe";
+import { CreditRepository } from "@/lib/db/repository";
 import { WebhookRepository } from "@/lib/db/webhook-repository";
 import { redactStripeEventPayload } from "./webhook-sanitizer";
 import { handleCheckoutSessionCompleted } from "./webhook-checkout-handler";
@@ -70,8 +71,25 @@ export async function processStripeWebhookEvent(
 
   try {
     switch (eventType) {
-      case "checkout.session.completed": {
+      case "checkout.session.completed":
+      case "checkout.session.async_payment_succeeded": {
         await handleCheckoutSessionCompleted(event.data.object as Stripe.Checkout.Session);
+        break;
+      }
+
+      case "checkout.session.async_payment_failed": {
+        const failedSession = event.data.object as Stripe.Checkout.Session;
+        const failedUserId = failedSession.metadata?.userId || failedSession.client_reference_id;
+        console.warn(
+          `[Stripe Webhook] checkout.session.async_payment_failed: session=${failedSession.id}, user=${failedUserId || "unknown"}`
+        );
+        if (failedUserId) {
+          await CreditRepository.recordFailedTransaction(
+            failedUserId,
+            `Falha no pagamento assíncrono do Checkout Stripe (${failedSession.id}).`,
+            `async_fail_${failedSession.id}`
+          );
+        }
         break;
       }
 
@@ -97,12 +115,17 @@ export async function processStripeWebhookEvent(
           eventType
         );
         if (invResult.inFlight) {
+          await WebhookRepository.markFailed(
+            "stripe",
+            eventId,
+            "Invoice is currently in-flight by a concurrent worker."
+          ).catch(() => {});
           return {
-            success: true,
+            success: false,
             eventId,
             eventType,
             alreadyProcessed: false,
-            message: `Invoice is currently in-flight by a concurrent worker. Gracefully skipped.`,
+            error: "Invoice is currently in-flight by a concurrent worker.",
           };
         }
         break;
@@ -139,8 +162,8 @@ export async function processStripeWebhookEvent(
       alreadyProcessed: false,
       message: `Event ${eventId} (${eventType}) processed successfully.`,
     };
-  } catch (error: any) {
-    const errorMsg = error?.message || "Unknown error processing webhook event";
+  } catch (error: unknown) {
+    const errorMsg = error instanceof Error ? error.message : "Unknown error processing webhook event";
     console.error(`[Stripe Webhook Error] Event ${eventId}:`, error);
 
     // Only mark invoice failed if it was an actual processing failure rather than concurrency

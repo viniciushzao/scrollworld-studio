@@ -8,13 +8,23 @@ interface WebpackFallbackConfig {
   };
 }
 
+function isSafePublicHostname(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  if (!lower || lower.includes("*")) return false;
+  if (lower === "localhost" || lower.endsWith(".local") || lower.endsWith(".internal")) return false;
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(lower) || lower.includes(":")) return false;
+  return true;
+}
+
 function resolveR2ConnectOrigin(): string {
   const raw = (process.env.R2_PUBLIC_DOMAIN || "").trim();
   if (!raw || /[\s;]/.test(raw)) return "";
   try {
     const withScheme = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
     const parsed = new URL(withScheme);
-    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return "";
+    if (isProd && parsed.protocol !== "https:") return "";
+    if (!isProd && parsed.protocol !== "https:" && parsed.protocol !== "http:") return "";
+    if (!isSafePublicHostname(parsed.hostname)) return "";
     return parsed.origin;
   } catch {
     return "";
@@ -74,11 +84,33 @@ function buildSecurityHeaders() {
     { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
     { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
     { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), browsing-topics=()" },
-    { key: "X-XSS-Protection", value: "1; mode=block" },
     ...(prod
       ? [{ key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains; preload" }]
       : []),
   ];
+}
+
+function buildImageRemotePatterns(): Array<{ protocol: "https"; hostname: string }> {
+  const patterns: Array<{ protocol: "https"; hostname: string }> = [
+    { protocol: "https", hostname: "orbitflow.space" },
+    { protocol: "https", hostname: "www.orbitflow.space" },
+    { protocol: "https", hostname: "lh3.googleusercontent.com" },
+    { protocol: "https", hostname: "avatars.githubusercontent.com" },
+  ];
+  const r2AccountId = (process.env.R2_ACCOUNT_ID || "").trim();
+  if (/^[a-zA-Z0-9-]+$/.test(r2AccountId)) {
+    patterns.push({ protocol: "https", hostname: `${r2AccountId}.r2.cloudflarestorage.com` });
+  }
+  const r2Origin = resolveR2ConnectOrigin();
+  if (r2Origin) {
+    try {
+      const host = new URL(r2Origin).hostname;
+      if (isSafePublicHostname(host) && !patterns.some((p) => p.hostname === host)) {
+        patterns.push({ protocol: "https", hostname: host });
+      }
+    } catch {}
+  }
+  return patterns;
 }
 
 const nextConfig: NextConfig = {
@@ -112,16 +144,13 @@ const nextConfig: NextConfig = {
     }
     return config;
   },
+  compress: true,
+  generateEtags: true,
   images: {
     dangerouslyAllowSVG: false,
     contentDispositionType: "attachment",
     contentSecurityPolicy: "default-src 'self'; script-src 'none'; sandbox;",
-    remotePatterns: [
-      {
-        protocol: "https",
-        hostname: "**",
-      },
-    ],
+    remotePatterns: buildImageRemotePatterns(),
   },
   experimental: {
     serverActions: {
@@ -164,6 +193,15 @@ const nextConfig: NextConfig = {
           },
           { key: "Access-Control-Allow-Origin", value: "*" },
           { key: "Cross-Origin-Resource-Policy", value: "cross-origin" },
+        ],
+      },
+      {
+        source: "/api/((?!upload).*)*",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "private, no-store, max-age=0",
+          },
         ],
       },
       {

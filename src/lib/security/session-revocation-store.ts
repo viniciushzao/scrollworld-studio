@@ -159,7 +159,7 @@ export async function getUserSecurityOverrideAsync(
     return local;
   }
   const fromRedis = await store.redisBridge.readUserOverride(userId);
-  if (fromRedis) {
+  if (fromRedis && (!local || fromRedis.updatedAtMs >= local.updatedAtMs)) {
     const hydrated: UserSecurityOverride = { ...fromRedis, cachedAtMs: now };
     store.userOverrides.set(userId, hydrated);
     return hydrated;

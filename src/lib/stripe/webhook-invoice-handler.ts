@@ -141,7 +141,9 @@ export async function handleInvoicePaymentFailed(
       if (sub?.metadata?.userId) {
         targetUser = await UserRepository.findById(sub.metadata.userId);
       }
-    } catch {}
+    } catch (err: unknown) {
+      console.error(`[Stripe Webhook] Failed to retrieve subscription ${subId} on payment failure:`, err);
+    }
   }
 
   if (!targetUser) {
@@ -213,26 +215,52 @@ export async function handleInvoicePaidOrSucceeded(
             ...retrievedSubscription.metadata,
           };
         }
-      } catch {}
+      } catch (err: unknown) {
+        console.error(`[Stripe Webhook] Failed to retrieve subscription ${subId} for invoice ${invoice.id}:`, err);
+        if (invoice.billing_reason === "subscription_create") {
+          throw err;
+        }
+      }
     }
 
-    // Skip initial credit grant on subscription_create when Checkout already credited creditAmount
+    // Skip initial credit grant on subscription_create only when Checkout already paid and credited it
     const checkoutCreditAmount = Number.parseFloat(subMetadata.creditAmount || "0");
     if (
       invoice.billing_reason === "subscription_create" &&
       Number.isFinite(checkoutCreditAmount) &&
       checkoutCreditAmount > 0
     ) {
-      console.info(
-        `[Stripe Webhook] Skipping credit grant for subscription_create invoice ${invoice.id}; Checkout already credited ${checkoutCreditAmount}.`
-      );
-      if (invoice?.id) {
-        await WebhookRepository.markProcessed("stripe_invoice", invoice.id);
+      let checkoutAlreadyPaid = true;
+      try {
+        const stripe = getStripeClient();
+        if (typeof stripe.checkout?.sessions?.list === "function") {
+          const sessions = await stripe.checkout.sessions.list({ subscription: subId, limit: 1 });
+          const matchedSession = sessions.data?.[0];
+          if (
+            matchedSession &&
+            matchedSession.payment_status &&
+            matchedSession.payment_status !== "paid" &&
+            matchedSession.payment_status !== "no_payment_required"
+          ) {
+            checkoutAlreadyPaid = false;
+          }
+        }
+      } catch (err: unknown) {
+        console.warn(`[Stripe Webhook] Could not inspect Checkout session for subscription ${subId}:`, err);
       }
-      return {
-        handled: true,
-        message: `Skipped duplicate credit grant on subscription_create invoice ${invoice.id}`,
-      };
+
+      if (checkoutAlreadyPaid) {
+        console.info(
+          `[Stripe Webhook] Skipping credit grant for subscription_create invoice ${invoice.id}; Checkout already credited ${checkoutCreditAmount}.`
+        );
+        if (invoice?.id) {
+          await WebhookRepository.markProcessed("stripe_invoice", invoice.id);
+        }
+        return {
+          handled: true,
+          message: `Skipped duplicate credit grant on subscription_create invoice ${invoice.id}`,
+        };
+      }
     }
 
     const customerId = typeof invoice.customer === "string" ? invoice.customer : invoice.customer?.id;
@@ -253,7 +281,9 @@ export async function handleInvoicePaidOrSucceeded(
         if (retrievedSubscription?.metadata?.userId) {
           targetUser = await UserRepository.findById(retrievedSubscription.metadata.userId);
         }
-      } catch {}
+      } catch (err: unknown) {
+        console.error(`[Stripe Webhook] Fallback retrieve failed for subscription ${subId} on invoice ${invoice.id}:`, err);
+      }
     }
 
     if (!targetUser) {
@@ -273,7 +303,9 @@ export async function handleInvoicePaidOrSucceeded(
         ? `Créditos anuais inclusos - Renovação de Assinatura (${invoice.id})`
         : `Créditos mensais inclusos - Renovação de Assinatura (${invoice.id})`;
 
-    await CreditRepository.addCredits(targetUser.id, allowance, description, invoice.id);
+    const creditReferenceId =
+      invoice.billing_reason === "subscription_create" ? `sub_init_${subId}` : invoice.id;
+    await CreditRepository.addCredits(targetUser.id, allowance, description, creditReferenceId);
   }
 
   if (invoice?.id) {

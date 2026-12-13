@@ -6,6 +6,7 @@
 import Stripe from "stripe";
 import { CreditRepository } from "@/lib/db/repository";
 import { UserRepository } from "@/lib/db/user-repository";
+import { getStripeClient, isStripeConfigured } from "./client";
 import { getSubscriptionPlan } from "./plans";
 
 export interface CheckoutHandlerResult {
@@ -32,35 +33,68 @@ export async function handleCheckoutSessionCompleted(
   const planType = metadata.planType;
   const creditAmount = parseFloat(metadata.creditAmount || "0");
 
+  if (session.customer) {
+    // Safe customer ID extraction avoiding [object Object] evaluation
+    const customerId =
+      typeof session.customer === "string"
+        ? session.customer
+        : typeof session.customer === "object" && session.customer !== null && "id" in session.customer
+        ? (session.customer as Stripe.Customer).id
+        : undefined;
+
+    if (customerId) {
+      await UserRepository.updateStripeCustomerId(userId, customerId);
+    }
+  }
+
+  if (
+    session.payment_status &&
+    session.payment_status !== "paid" &&
+    session.payment_status !== "no_payment_required"
+  ) {
+    console.info(
+      `[Stripe Webhook] Checkout session ${session.id} awaiting async payment confirmation (payment_status=${session.payment_status}).`
+    );
+    return {
+      handled: true,
+      message: `Checkout session ${session.id} awaiting payment confirmation (${session.payment_status})`,
+    };
+  }
+
+  const subscriptionId =
+    typeof session.subscription === "string"
+      ? session.subscription
+      : session.subscription && typeof session.subscription === "object" && "id" in session.subscription
+      ? session.subscription.id
+      : undefined;
+
   let promotedToPro = false;
   try {
-    if (session.customer) {
-      // Safe customer ID extraction avoiding [object Object] evaluation
-      const customerId =
-        typeof session.customer === "string"
-          ? session.customer
-          : typeof session.customer === "object" && session.customer !== null && "id" in session.customer
-          ? (session.customer as Stripe.Customer).id
-          : undefined;
-
-      if (customerId) {
-        if (typeof (UserRepository as any).updateStripeCustomerId === "function") {
-          await (UserRepository as any).updateStripeCustomerId(userId, customerId);
-        } else {
-          await UserRepository.upsertUser({ id: userId } as any);
-          const user = await UserRepository.findById(userId);
-          if (user) {
-            (user as any).stripeCustomerId = customerId;
+    if (planType === "subscription" || (planId && getSubscriptionPlan(planId))) {
+      let subscriptionIsInactive = false;
+      if (subscriptionId && isStripeConfigured()) {
+        try {
+          const stripe = getStripeClient();
+          if (typeof stripe.subscriptions?.retrieve === "function") {
+            const sub = await stripe.subscriptions.retrieve(subscriptionId);
+            if (sub.status === "canceled" || sub.status === "unpaid") {
+              subscriptionIsInactive = true;
+            }
           }
+        } catch (err: unknown) {
+          console.warn(
+            `[Stripe Webhook] Could not verify subscription ${subscriptionId} state before promotion:`,
+            err
+          );
         }
       }
-    }
 
-    if (planType === "subscription" || (planId && getSubscriptionPlan(planId))) {
-      const existingUser = await UserRepository.findById(userId);
-      if (existingUser?.role !== "ADMIN" && existingUser?.role !== "PRO") {
-        await UserRepository.updateRole(userId, "PRO");
-        promotedToPro = true;
+      if (!subscriptionIsInactive) {
+        const existingUser = await UserRepository.findById(userId);
+        if (existingUser?.role !== "ADMIN" && existingUser?.role !== "PRO") {
+          await UserRepository.updateRole(userId, "PRO");
+          promotedToPro = true;
+        }
       }
     }
 
@@ -69,8 +103,12 @@ export async function handleCheckoutSessionCompleted(
         planType === "subscription"
           ? `Plano ${planId || "PRO"} - Créditos inclusos`
           : `Recarga Stripe Checkout (${planId || "Créditos"})`;
+      const creditReferenceId =
+        subscriptionId && (planType === "subscription" || (planId && getSubscriptionPlan(planId)))
+          ? `sub_init_${subscriptionId}`
+          : session.id;
 
-      await CreditRepository.addCredits(userId, creditAmount, description, session.id);
+      await CreditRepository.addCredits(userId, creditAmount, description, creditReferenceId);
     }
   } catch (flowError) {
     if (promotedToPro) {

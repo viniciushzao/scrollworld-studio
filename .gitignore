@@ -52,3 +52,10 @@ local-agent-server/
 *.tmp
 Proximos prompts 09 10.txt
 implementation_plan*.md
+
+# audit reports, private keys and outbound lead exports
+auditoria/
+*.key
+*.key_*
+*.pub
+reports/

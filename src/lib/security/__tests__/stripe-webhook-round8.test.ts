@@ -12,6 +12,7 @@ import { WebhookRepository } from "@/lib/db/webhook-repository";
 import { UserRepository } from "@/lib/db/user-repository";
 import { CreditRepository } from "@/lib/db/repository";
 import { processStripeWebhookEvent } from "@/lib/stripe/webhook-handler";
+import { setStripeClient } from "@/lib/stripe/client";
 import { resolveInvoiceAllowance } from "@/lib/stripe/webhook-invoice-handler";
 import { calculateRefundCreditDeduction } from "@/lib/stripe/webhook-refund-handler";
 import {
@@ -103,9 +104,10 @@ async function runTestSuite() {
     });
 
     const processRes = await processStripeWebhookEvent(mockInvoiceEvent);
-    assert.strictEqual(processRes.success, true, "Concurrent invoice delivery must gracefully succeed without error");
-    await WebhookRepository.recordEvent("stripe_invoice", invId, "invoice_dedup", {});
-    console.log("  ✅ PASS: Concurrent invoice duplicate does not mark shared lock as FAILED");
+    assert.strictEqual(processRes.success, false, "Concurrent invoice delivery must return retryable error when in-flight");
+    const lockState = await WebhookRepository.recordEvent("stripe_invoice", invId, "invoice_dedup", {});
+    assert.strictEqual(lockState.event.status, "PENDING", "Shared invoice lock must stay PENDING rather than FAILED");
+    console.log("  ✅ PASS: Concurrent invoice duplicate signals retry without marking shared lock as FAILED");
   }
 
   // [3] Invoice Payment Failure Does Not Block Payment Retry Crediting (CRIT-02)
@@ -290,6 +292,69 @@ async function runTestSuite() {
       'buildStripeLineItems({ planId: "constructor" }) must throw'
     );
     console.log('  ✅ PASS: Prototype planId "constructor" strictly rejected');
+  }
+
+  // [9] Async Payment Status Guard & charge.dispute.created Error Propagation
+  console.log("\n[9] Testing Async Payment Guard and Dispute Charge Lookup Propagation...");
+  {
+    const runTag = Date.now();
+    const asyncUserId = `usr_async_pay_${runTag}`;
+    await UserRepository.upsertUser({
+      id: asyncUserId,
+      email: `async_pay_${runTag}@example.com`,
+      role: "CREATOR",
+      status: "ATIVO",
+    });
+
+    const unpaidCompletedEvent = buildMockEvent(`evt_async_unpaid_${runTag}`, "checkout.session.completed", {
+      id: `cs_async_${runTag}`,
+      object: "checkout.session",
+      mode: "subscription",
+      payment_status: "unpaid",
+      metadata: { userId: asyncUserId, planId: "creator-pro", planType: "subscription", creditAmount: "35" },
+    });
+    const unpaidRes = await processStripeWebhookEvent(unpaidCompletedEvent);
+    assert.strictEqual(unpaidRes.success, true, "Unpaid checkout.session.completed should acknowledge gracefully");
+    assert.strictEqual((await UserRepository.findById(asyncUserId))?.role, "CREATOR", "Unpaid session must NOT promote to PRO");
+    assert.strictEqual(await CreditRepository.getBalance(asyncUserId), 2.0, "Unpaid session must NOT grant credits");
+
+    const asyncPaidEvent = buildMockEvent(`evt_async_paid_${runTag}`, "checkout.session.async_payment_succeeded", {
+      id: `cs_async_${runTag}`,
+      object: "checkout.session",
+      mode: "subscription",
+      payment_status: "paid",
+      metadata: { userId: asyncUserId, planId: "creator-pro", planType: "subscription", creditAmount: "35" },
+    });
+    const paidRes = await processStripeWebhookEvent(asyncPaidEvent);
+    assert.strictEqual(paidRes.success, true, "checkout.session.async_payment_succeeded must succeed");
+    assert.strictEqual((await UserRepository.findById(asyncUserId))?.role, "PRO", "Async payment succeeded must promote to PRO");
+    assert.strictEqual(await CreditRepository.getBalance(asyncUserId), 37.0, "Async payment succeeded must credit $35.00");
+
+    process.env.STRIPE_SECRET_KEY = "rk_test_mock_key";
+    setStripeClient({
+      charges: {
+        retrieve: async () => {
+          throw new Error("Simulated Stripe API timeout");
+        },
+      },
+    } as unknown as Stripe);
+
+    try {
+      const disputeErrEvent = buildMockEvent(`evt_dispute_err_${runTag}`, "charge.dispute.created", {
+        id: `dp_err_${runTag}`,
+        object: "dispute",
+        charge: `ch_err_${runTag}`,
+      });
+      const disputeRes = await processStripeWebhookEvent(disputeErrEvent);
+      assert.strictEqual(
+        disputeRes.success,
+        false,
+        "charge.dispute.created must fail and propagate error when stripe.charges.retrieve throws"
+      );
+    } finally {
+      setStripeClient(null);
+    }
+    console.log("  ✅ PASS: Async payment status guarded and dispute API error propagated");
   }
 
   console.log("\n==================================================================");

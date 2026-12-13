@@ -3,8 +3,20 @@ import { hashPassword } from "../src/lib/security/password";
 import crypto from "crypto";
 
 async function main() {
-  const adminEmails = ["vihsp14@gmail.com", "vihsp@14gmail.com"];
-  const adminPassword = "12369874#Vinicius";
+  const adminPassword = process.env.SEED_ADMIN_PASSWORD?.trim() || "";
+  if (adminPassword.length < 12) {
+    throw new Error("SEED_ADMIN_PASSWORD deve ser configurada com no mínimo 12 caracteres.");
+  }
+
+  const rawEmails = process.env.SEED_ADMIN_EMAILS?.trim() || "";
+  const adminEmails = rawEmails
+    .split(",")
+    .map((email) => email.trim().toLowerCase())
+    .filter(Boolean);
+  if (adminEmails.length === 0) {
+    throw new Error("SEED_ADMIN_EMAILS deve conter ao menos um email administrativo.");
+  }
+
   const passwordHash = await hashPassword(adminPassword);
   const now = new Date();
 
