@@ -17,6 +17,7 @@ import {
   RefreshCw,
   Bot,
   Rocket,
+  Mail,
 } from "lucide-react";
 
 export default function AdminPage() {
@@ -86,6 +87,14 @@ export default function AdminPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          <Link
+            href="/admin/mail"
+            className="apple-button-secondary h-9 px-3.5 text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap border border-[#0071e3]/40 dark:border-[#00f3ff]/30 text-[#0077b6] dark:text-[#00f3ff] hover:bg-[#0071e3]/10 dark:hover:bg-[#00f3ff]/10 transition-all"
+          >
+            <Mail className="w-3.5 h-3.5" />
+            <span>Email & Prospecção</span>
+          </Link>
+
           <Link
             href="/admin/comercial"
             className="apple-button-secondary h-9 px-3.5 text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap border border-[#0071e3]/40 dark:border-[#00f3ff]/30 text-[#0077b6] dark:text-[#00f3ff] hover:bg-[#0071e3]/10 dark:hover:bg-[#00f3ff]/10 transition-all"
