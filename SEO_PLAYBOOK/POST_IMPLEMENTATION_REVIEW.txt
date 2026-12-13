@@ -1,0 +1,95 @@
+# PROTOCOLO DE REVISÃO PÓS-IMPLEMENTAÇÃO (5 RODADAS DE AUDITORIA DE RISCO)
+
+## 🎯 Instrução para o Agente Antigravity
+As melhorias de SEO já foram implementadas. Sua missão agora é atuar como auditor de pós-implementação para prevenir 5 problemas críticos. Em cada rodada abaixo, você deve revisar **os arquivos do projeto**, **as comunicações (HTTP/API/DOM)** e **os fluxos de navegação**, corrigindo imediatamente qualquer falha.
+
+---
+
+## 🔍 RODADA 1: Revisão de Sincronia entre `<head>`, `robots.txt`, `noindex` e `sitemap.xml`
+*Problema previsto: Scripts injetando tags inválidas no `<head>` após o carregamento, conflito entre `robots.txt` e `noindex`, ou URLs bloqueadas listadas no `sitemap.xml`.*
+
+### O que você deve revisar:
+1. **Arquivos:** Template global de `<head>`, scripts de terceiros (analytics/pixels), `/robots.txt` e gerador do `/sitemap.xml`.
+2. **Comunicação DOM (`/browser`):**
+   - Abra as páginas no navegador e aguarde todos os scripts carregarem.
+   - Verifique os filhos diretos de `document.head`: confirme que **nenhum script injetou** `<img>`, `<iframe>` ou `<div>` dentro do `<head>`. Tudo que está no `<head>` pertence estritamente às 8 tags válidas (`title`, `meta`, `link`, `script`, `style`, `base`, `noscript`, `template`).
+3. **Fluxo de Bloqueio e Descoberta:**
+   - Cruze a lista de páginas com `<meta name="robots" content="noindex">` (ou `X-Robots-Tag: noindex`) contra o `/robots.txt` e o `/sitemap.xml`.
+   - **Confirme que:**
+     - [ ] Nenhuma página com `noindex` está bloqueada por `Disallow:` no `/robots.txt`.
+     - [ ] Nenhuma página com `noindex`, erro `404` ou redirecionamento `301` está presente dentro do `/sitemap.xml`.
+     - [ ] Nenhum arquivo `.js`, `.css` ou imagem pública foi bloqueado acidentalmente no `/robots.txt`.
+
+---
+
+## ⚙️ RODADA 2: Revisão da Comunicação API/Servidor, Renderização JS e `Soft 404`
+*Problema previsto: Páginas dinâmicas inexistentes retornando `200 OK` (`Soft 404`), conteúdo dependente de scroll/cookies não aparecendo para o Googlebot, ou falta de resposta `304 Not Modified`.*
+
+### O que você deve revisar:
+1. **Arquivos:** Rotas dinâmicas (ex.: `[slug]`, `[id]`), chamadas de API (`fetch`/axios), configuração de build (hashes de arquivos) e componentes de *lazy loading*.
+2. **Comunicação HTTP e API (Teste de falha / `Soft 404`):**
+   - Simule uma requisição para uma URL estática inexistente (`/pagina-que-nao-existe-teste`) e para um item dinâmico inexistente no banco/API (`/produto/inexistente-teste`).
+   - **Confirme que:**
+     - [ ] Em SSR/Servidor: A comunicação HTTP retorna status **`404`** ou **`410`** real (e nunca redireciona para a página inicial `/`).
+     - [ ] Em SPA/Cliente: Quando a API retorna vazio/404, o fluxo injeta imediatamente `<meta name="robots" content="noindex">` no `<head>` ou redireciona para uma rota `404` real.
+3. **Fluxo de Renderização sem Estado (`/browser`):**
+   - Limpe `cookies`, `localStorage` e `sessionStorage`, recarregue as páginas principais **sem rolar a página e sem clicar em nada**:
+     - [ ] O texto principal e as imagens da área visível carregam completos sem exigir login ou permissão de localização?
+     - [ ] A imagem principal do topo (LCP) está **sem** `loading="lazy"`, enquanto as imagens abaixo da dobra usam `loading="lazy"` ou `IntersectionObserver`?
+     - [ ] Se houver rolagem infinita, os links `<a href="?page=2">` existem no DOM?
+     - [ ] O servidor está enviando cabeçalhos `ETag` / `Last-Modified` (suportando status `304`) e compactação (`br`/`gzip`) com arquivos abaixo de 15 MB?
+
+---
+
+## 📊 RODADA 3: Revisão de Paridade do `JSON-LD` (Schema.org) e Escopo do `data-nosnippet`
+*Problema previsto: Dados estruturados divergentes do texto visível na tela ou uso incorreto de `data-nosnippet` escondendo o conteúdo principal das respostas de IA.*
+
+### O que você deve revisar:
+1. **Arquivos:** Componentes que geram `<script type="application/ld+json">`, templates de conteúdo e rodapés/avisos.
+2. **Comunicação de Dados Estruturados (`/browser`):**
+   - Extraia o JSON-LD renderizado em cada tipo de página e compare linha por linha com o texto visível na tela.
+   - **Confirme que:**
+     - [ ] O JSON não possui erros de sintaxe (vírgulas sobrando, aspas quebradas).
+     - [ ] Todo valor declarado no JSON-LD (título, preço, disponibilidade, autor, data, perguntas e respostas de FAQ) é **gerado da mesma fonte de dados** e está 100% visível na tela para o usuário humano.
+3. **Fluxo de Embasamento para IA (Visões Gerais de IA e Modo IA):**
+   - Inspecione onde o atributo `data-nosnippet` foi aplicado:
+     - [ ] Confirme que `data-nosnippet` envolve **apenas** elementos secundários (como avisos legais, pop-ups de cookies ou rodapés) e **nunca** está aplicado na `<section>`, `<main>` ou `<div>` que contém o texto principal da página.
+
+---
+
+## 🔗 RODADA 4: Revisão dos Fluxos de URLs, Redirecionamentos `301` e Malha de Links
+*Problema previsto: URLs antigas dando erro 404 após a padronização para hifens (`-`), links internos apontando para URLs antigas (gerando redirecionamento duplo) ou links quebrados na conversão para `<a href>`.*
+
+### O que você deve revisar:
+1. **Arquivos:** Configuração de rotas e redirecionamentos (`next.config`, `.htaccess`, `nginx.conf`, `_redirects`, etc.), menus de navegação, cabeçalho, rodapé e links dentro dos textos.
+2. **Comunicação de Redirecionamento (Terminal `curl -I`):**
+   - Se alguma URL foi renomeada (ex.: de `/meu_servico` para `/meu-servico`) ou consolidada durante a implementação:
+     - [ ] A URL antiga retorna status HTTP **`301 (Moved Permanently)`** apontando diretamente para a URL nova final (sem passar por vários redirecionamentos em cadeia)?
+3. **Fluxo de Navegação Interna (`/browser`):**
+   - Varra todos os links `<a href="...">` renderizados nas páginas:
+     - [ ] Todos os links internos apontam **diretamente para a URL canônica final (`200 OK`)**, sem apontar para URLs antigas que sofrem redirecionamento?
+     - [ ] A tag `<link rel="canonical" href="...">` de cada página aponta exatamente para a nova URL oficial?
+     - [ ] Nenhum link ficou com `href=""`, `href="#"`, `href="undefined"` ou sem texto âncora/`alt` após a refatoração dos componentes?
+
+---
+
+## 🏆 RODADA 5: Revisão de Canibalização (Ranking), Sistema de Avaliações e E-E-A-T
+*Problema previsto: Páginas duplicadas competindo entre si na busca, páginas de análise/comparativo sem elementos de experiência prática, ou textos assistidos por IA sem revisão/autoria clara.*
+
+### O que você deve revisar:
+1. **Arquivos:** Páginas de conteúdo, artigos de blog, páginas de serviços/produtos, páginas de comparativos/avaliações e página *"Sobre Nós"*.
+2. **Fluxo Semântico e Diversidade de Sites:**
+   - Compare os títulos (`<title>` e `<h1>`) e temas de todas as páginas públicas:
+     - [ ] Existem duas ou mais páginas tentando responder exatamente à mesma intenção de busca? Se sim, consolide o conteúdo na página mais forte e redirecione a outra com `301` (respeitando o *Sistema de Diversidade de Sites* e *Eliminação de Duplicação* do Google).
+     - [ ] Logo abaixo dos subtítulos (`<h2>`/`<h3>`), o primeiro parágrafo traz uma resposta direta, clara e factual pronta para ser citada com link nas *Visões Gerais de IA*?
+3. **Comunicação de Credibilidade (E-E-A-T e Sistema de Avaliações):**
+   - [ ] Está visível para o leitor **Quem** escreveu a página, **Como** o trabalho/conteúdo foi feito, a localização geográfica atendida e o link para as credenciais reais na página *"Sobre"*?
+   - [ ] Nas páginas que fazem análises, comparativos ou listas de *"melhores opções"*, confirme a presença de: medidas quantitativas, prós e contras reais, comparação com alternativas/versões anteriores, provas visuais de experiência própria e links para múltiplos vendedores (se houver links de compra).
+
+---
+
+## 📋 LAUDO FINAL PÓS-IMPLEMENTAÇÃO (Entregue ao Usuário)
+Ao concluir as 5 rodadas acima, apresente ao proprietário do site um resumo curto confirmando:
+1. Quais problemas pós-implementação foram detectados nas 5 rodadas.
+2. Quais arquivos e fluxos foram corrigidos.
+3. Confirmação de que o site está pronto para reenvio do `sitemap.xml` e inspeção no **Google Search Console**.

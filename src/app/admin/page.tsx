@@ -6,6 +6,9 @@ import { useTranslation } from "@/lib/i18n/context";
 import { FunnelMetricsReport } from "@/lib/analytics/types";
 import { FunnelAnalyticsPanel } from "@/components/admin/FunnelAnalyticsPanel";
 import { SystemHealthPanel, SystemHealthData } from "@/components/admin/SystemHealthPanel";
+import { BotDefenseTelemetryCard } from "@/components/admin/BotDefenseTelemetryCard";
+import { GrowthApprovalPanel } from "@/components/admin/GrowthApprovalPanel";
+import type { BotDefenseTelemetryReport } from "@/lib/db/bot-defense-repository";
 import {
   Shield,
   Activity,
@@ -13,21 +16,24 @@ import {
   ArrowLeft,
   RefreshCw,
   Bot,
+  Rocket,
 } from "lucide-react";
 
 export default function AdminPage() {
   const { dict } = useTranslation();
   const [funnelData, setFunnelData] = useState<FunnelMetricsReport | null>(null);
   const [healthData, setHealthData] = useState<SystemHealthData | null>(null);
-  const [activeTab, setActiveTab] = useState<"funnel" | "health">("funnel");
+  const [botDefenseData, setBotDefenseData] = useState<BotDefenseTelemetryReport | null>(null);
+  const [activeTab, setActiveTab] = useState<"funnel" | "health" | "growth">("funnel");
   const [isLoading, setIsLoading] = useState(true);
 
   const fetchAdminData = useCallback(async () => {
     setIsLoading(true);
     try {
-      const [funnelRes, healthRes] = await Promise.all([
+      const [funnelRes, healthRes, botDefenseRes] = await Promise.all([
         fetch("/api/analytics/funnel", { cache: "no-store" }).catch(() => null),
         fetch("/api/health", { cache: "no-store" }).catch(() => null),
+        fetch("/api/admin/bot-defense", { cache: "no-store" }).catch(() => null),
       ]);
 
       if (funnelRes && funnelRes.ok) {
@@ -40,6 +46,16 @@ export default function AdminPage() {
       if (healthRes && healthRes.ok) {
         const json: SystemHealthData = await healthRes.json();
         setHealthData(json);
+      }
+
+      if (botDefenseRes && botDefenseRes.ok) {
+        const json = (await botDefenseRes.json()) as {
+          success?: boolean;
+          data?: BotDefenseTelemetryReport;
+        };
+        if (json.success && json.data) {
+          setBotDefenseData(json.data);
+        }
       }
     } catch (err) {
       console.warn("[AdminPage] Error loading admin telemetry:", err);
@@ -122,17 +138,34 @@ export default function AdminPage() {
           <Activity className="w-3.5 h-3.5" />
           <span>{dict.admin.tabHealth}</span>
         </button>
+
+        <button
+          onClick={() => setActiveTab("growth")}
+          className={`inline-flex items-center gap-2 h-9 px-4 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-all cursor-pointer ${
+            activeTab === "growth"
+              ? "bg-[#2997ff] text-white dark:bg-[#00f3ff] dark:text-black shadow-sm font-semibold"
+              : "text-[#6e6e73] dark:text-[#86868b] hover:text-[#1d1d1f] dark:hover:text-white"
+          }`}
+        >
+          <Rocket className="w-3.5 h-3.5" />
+          <span>Parasite SEO</span>
+        </button>
       </div>
 
       {/* Main Panels */}
       {activeTab === "funnel" ? (
         <FunnelAnalyticsPanel metrics={funnelData} isLoading={isLoading} />
+      ) : activeTab === "growth" ? (
+        <GrowthApprovalPanel />
       ) : (
-        <SystemHealthPanel
-          health={healthData}
-          onRefresh={fetchAdminData}
-          isLoading={isLoading}
-        />
+        <div className="space-y-6">
+          <SystemHealthPanel
+            health={healthData}
+            onRefresh={fetchAdminData}
+            isLoading={isLoading}
+          />
+          <BotDefenseTelemetryCard data={botDefenseData} isLoading={isLoading} />
+        </div>
       )}
     </div>
   );

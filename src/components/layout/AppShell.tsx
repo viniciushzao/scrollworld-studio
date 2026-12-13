@@ -11,6 +11,7 @@ import { ThemeToggle } from "./ThemeToggle";
 import { UserNav, useSessionUser } from "./UserNav";
 import { LegalModalProvider, LegalHyperlink } from "@/components/legal/LegalModalContext";
 import { ConsentBanner } from "@/components/privacy/ConsentBanner";
+import { HumanBehaviorBeacon } from "@/components/analytics/HumanBehaviorBeacon";
 
 function MobileNav({ isAdmin }: { isAdmin: boolean }) {
   const { dict } = useTranslation();
@@ -173,11 +174,12 @@ function Header() {
           <LanguageSwitcher />
           <UserNav />
 
-          <Link href="/studio" className="hidden lg:inline-flex shrink-0">
-            <button className="apple-button-primary h-8 px-3 text-xs flex items-center justify-center gap-1.5 shadow-md shadow-[#2997ff]/25 cursor-pointer whitespace-nowrap">
-              <OrbitFlowIcon size={14} />
-              <span>{dict.nav.launchStudio}</span>
-            </button>
+          <Link
+            href="/studio"
+            className="hidden lg:inline-flex shrink-0 apple-button-primary h-8 px-3 text-xs items-center justify-center gap-1.5 shadow-md shadow-[#2997ff]/25 cursor-pointer whitespace-nowrap"
+          >
+            <OrbitFlowIcon size={14} />
+            <span>{dict.nav.launchStudio}</span>
           </Link>
 
           <MobileNav isAdmin={isAdmin} />
@@ -199,8 +201,14 @@ function Footer() {
           <span>{dict.footer.tagline}</span>
         </div>
         <div className="flex flex-wrap items-center justify-center sm:justify-end gap-4 text-[#6e6e73] dark:text-[#86868b] text-[11px] font-mono">
-          <span>{dict.footer.sub}</span>
-          <div className="flex items-center gap-3 font-sans text-xs">
+          <span data-nosnippet="">{dict.footer.sub} • Orbit Flow Space LTDA (Brazil • Global)</span>
+          <div data-nosnippet="" className="flex items-center gap-3 font-sans text-xs">
+            <Link
+              href="/about"
+              className="hover:text-[#1d1d1f] dark:hover:text-white underline underline-offset-2 transition-colors cursor-pointer"
+            >
+              About
+            </Link>
             <LegalHyperlink
               tab="terms"
               className="hover:text-[#1d1d1f] dark:hover:text-white underline underline-offset-2 transition-colors cursor-pointer"
@@ -220,15 +228,22 @@ function Footer() {
   );
 }
 
-export function AppShell({ children }: { children: React.ReactNode }) {
+export function AppShell({
+  children,
+  initialLocale = "en",
+}: {
+  children: React.ReactNode;
+  initialLocale?: "en" | "pt-BR" | "es" | "zh-CN";
+}) {
   return (
-    <I18nProvider>
+    <I18nProvider initialLocale={initialLocale}>
       <LegalModalProvider>
         <div className="min-h-screen bg-background text-foreground antialiased flex flex-col font-sans">
           <Header />
           <main className="flex-1 flex flex-col">{children}</main>
           <Footer />
           <ConsentBanner />
+          <HumanBehaviorBeacon />
         </div>
       </LegalModalProvider>
     </I18nProvider>

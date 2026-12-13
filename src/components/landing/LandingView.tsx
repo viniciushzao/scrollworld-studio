@@ -6,6 +6,7 @@ import { ArrowRight, Play, FileArchive } from "lucide-react";
 import { OrbitFlowIcon } from "@/components/brand/OrbitFlowLogo";
 import { useTranslation } from "@/lib/i18n/context";
 import { STARTER_KIT_ZIP_FILENAME, STARTER_KIT_ZIP_HREF } from "@/lib/showcase/s26-code-snippets";
+import { LANDING_FAQ_ITEMS } from "@/services/seo/structured-data";
 import { HeroScrubStage } from "./HeroScrubStage";
 import { CommercialTransitionBridge } from "./CommercialTransitionBridge";
 import { CommercialScrubStage } from "./CommercialScrubStage";
@@ -52,20 +53,22 @@ export function LandingView() {
               </p>
 
               <div className="pt-4 flex flex-col sm:flex-row sm:flex-wrap items-center justify-center gap-4 w-full">
-                <Link href="/studio" className="w-full sm:w-auto">
-                  <button className="apple-button-primary group w-full sm:w-auto h-[54px] sm:h-[58px] px-5 sm:px-7 text-[13px] sm:text-base flex items-center justify-center gap-2.5 whitespace-nowrap shadow-xl shadow-[#00f3ff]/20 cursor-pointer">
-                    <span>{h.finalCtaPrimary}</span>
-                    <div className="w-6 h-6 sm:w-7 sm:h-7 shrink-0 rounded-full bg-current/15 flex items-center justify-center group-hover:translate-x-1 transition-transform">
-                      <ArrowRight className="h-4 w-4" />
-                    </div>
-                  </button>
+                <Link
+                  href="/studio"
+                  className="apple-button-primary group w-full sm:w-auto h-[54px] sm:h-[58px] px-5 sm:px-7 text-[13px] sm:text-base flex items-center justify-center gap-2.5 whitespace-nowrap shadow-xl shadow-[#00f3ff]/20 cursor-pointer"
+                >
+                  <span>{h.finalCtaPrimary}</span>
+                  <div className="w-6 h-6 sm:w-7 sm:h-7 shrink-0 rounded-full bg-current/15 flex items-center justify-center group-hover:translate-x-1 transition-transform">
+                    <ArrowRight className="h-4 w-4" />
+                  </div>
                 </Link>
 
-                <Link href="/samsung-s26-ultra" className="w-full sm:w-auto">
-                  <button className="apple-button-secondary w-full sm:w-auto h-[54px] sm:h-[58px] px-5 sm:px-7 text-[13px] sm:text-base flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer">
-                    <Play className="h-4 w-4 text-[#0077b6] dark:text-[#00f3ff] shrink-0" />
-                    <span>{h.finalCtaSecondary}</span>
-                  </button>
+                <Link
+                  href="/samsung-s26-ultra"
+                  className="apple-button-secondary w-full sm:w-auto h-[54px] sm:h-[58px] px-5 sm:px-7 text-[13px] sm:text-base flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
+                >
+                  <Play className="h-4 w-4 text-[#0077b6] dark:text-[#00f3ff] shrink-0" />
+                  <span>{h.finalCtaSecondary}</span>
                 </Link>
 
                 <a
@@ -78,6 +81,28 @@ export function LandingView() {
                 </a>
               </div>
             </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 6. Visible FAQ aligned 1:1 with FAQPage JSON-LD */}
+      <section aria-labelledby="landing-faq-heading" className="w-full py-12 sm:py-16 px-4 sm:px-6 lg:px-8 border-t border-black/[0.06] dark:border-white/[0.06]">
+        <div className="mx-auto max-w-5xl space-y-6">
+          <h2 id="landing-faq-heading" className="text-2xl sm:text-3xl font-bold tracking-tight text-center">
+            Frequently Asked Questions
+          </h2>
+          <div className="grid gap-4 sm:grid-cols-2">
+            {LANDING_FAQ_ITEMS.map((item) => (
+              <div
+                key={item.question}
+                className="p-5 rounded-2xl border border-black/[0.08] dark:border-white/[0.08] bg-black/[0.02] dark:bg-white/[0.02] space-y-2"
+              >
+                <h3 className="text-sm sm:text-base font-semibold">{item.question}</h3>
+                <p className="text-xs sm:text-sm text-[#6e6e73] dark:text-[#a1a1aa] leading-relaxed">
+                  {item.answer}
+                </p>
+              </div>
+            ))}
           </div>
         </div>
       </section>

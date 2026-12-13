@@ -50,7 +50,11 @@ async function runVerification() {
 
   // [Cycle 1] Stripe Branding & PII Hygiene
   console.log("\n[Cycle 1] Verifying Stripe Branding & Domain Hygiene...");
-  assert.strictEqual(SITE_URL.includes("orbitflow.studio"), true, "SITE_URL must reference orbitflow.studio");
+  assert.strictEqual(
+    SITE_URL.includes("orbitflow.space") || SITE_URL.includes("orbitflow.studio"),
+    true,
+    "SITE_URL must reference orbitflow.space or orbitflow.studio"
+  );
   const checkoutSrc = readSource("src/app/api/billing/checkout/route.ts");
   assert.ok(checkoutSrc.includes("OrbitFlow Studio"), "Checkout route must set OrbitFlow Studio branding_settings");
   assert.ok(checkoutSrc.includes("statement_descriptor_suffix"), "Checkout route must set statement_descriptor_suffix");

@@ -100,7 +100,7 @@ export function StudioWorldsHub({
   const [downloadingZipId, setDownloadingZipId] = useState<string | null>(null);
   const [zipErrorState, setZipErrorState] = useState<{ projectId: string; message: string } | null>(null);
   const isMountedRef = useRef(true);
-  const copy = HUB_COPY[locale] ?? HUB_COPY["pt-BR"];
+  const copy = HUB_COPY[locale === "es" ? "en" : locale] ?? HUB_COPY["pt-BR"];
 
   useEffect(() => {
     isMountedRef.current = true;

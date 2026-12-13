@@ -117,6 +117,12 @@ services:
       NEXT_PUBLIC_POSTHOG_KEY: ${NEXT_PUBLIC_POSTHOG_KEY:-}
       NEXT_PUBLIC_POSTHOG_HOST: ${NEXT_PUBLIC_POSTHOG_HOST:-https://us.i.posthog.com}
       NEXT_PUBLIC_MIXPANEL_TOKEN: ${NEXT_PUBLIC_MIXPANEL_TOKEN:-}
+      AGENT_SECRET_KEY: ${AGENT_SECRET_KEY:-}
+      DEVTO_API_KEY: ${DEVTO_API_KEY:-}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      HUGGINGFACE_TOKEN: ${HUGGINGFACE_TOKEN:-}
+      INDEXNOW_KEY: ${INDEXNOW_KEY:-}
+      BRAND_HANDLE: ${BRAND_HANDLE:-viniciusproencateam}
     depends_on:
       postgres:
         condition: service_healthy

@@ -171,6 +171,8 @@ async function runGdprSuite() {
     assert(typeof summary.emailLogsPurged === "number", "Purge summary reports email logs count");
     assert(typeof summary.productEventsPurged === "number", "Purge summary reports product events count");
     assert(typeof summary.analyticsEventsPurged === "number", "Purge summary reports analytics events count");
+    assert(typeof summary.botIncidentLogsPurged === "number", "Purge summary reports bot incident logs count");
+    assert(Array.isArray(summary.failedModels), "Purge summary reports failedModels array");
 
     console.log("  ✅ PASS: executeCompleteRetentionPurge() executed cleanly across all retention models");
     testsPassed++;

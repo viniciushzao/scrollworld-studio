@@ -6,6 +6,7 @@
 | `ProductEventQueue` processado | 7 dias | Processamento | Minimização (`Art. 6º, III`) | `purge-service.ts` |
 | Logs técnicos de pipeline | 14 dias | Criação | Segurança (`Art. 46`) | `purge-service.ts` |
 | `WebhookEvent` processado | 30 dias | Processamento | Auditoria de integração | `purge-service.ts` |
+| `BotIncidentLog` | 30 dias | Criação | Segurança (`Art. 6º, III` e `Art. 46`) | `purge-service.ts` |
 | `EmailDeliveryLog` | 60 dias | Envio | Entregabilidade / anti-bounce | `purge-service.ts` |
 | `AnalyticsEvent` sanitizado | 90 dias | Criação | Métricas de produto (`pii-sanitizer`) | `purge-service.ts` |
 | `ContentSafetyReport` (ECA Art. 27 § 2º) | 6 meses (extensível) | Registro da denúncia | Marco Civil Art. 15 + ECA Art. 27 § 2º | `retainUntil` + `planErasureDisposition` |

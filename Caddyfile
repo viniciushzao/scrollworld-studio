@@ -7,6 +7,11 @@ www.orbitflow.space {
 }
 
 {$SITE_ADDRESS:orbitflow.space} {
+	@scanner_probes {
+		path *.php* *wp-config* *wp-admin* *wp-login* /.env* /.git* *.swp
+	}
+	respond @scanner_probes 403
+
 	encode zstd gzip
 	reverse_proxy web:3000
 }

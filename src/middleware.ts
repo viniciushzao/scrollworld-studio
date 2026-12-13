@@ -11,6 +11,7 @@ import {
 } from "@/lib/security/auth";
 import { enforceVerifiedEmailGuard } from "@/lib/security/require-verified-email.middleware";
 import { buildPublicUrl } from "@/lib/security/public-url";
+import { evaluateBotDefenseMiddleware } from "@/lib/security/bot-defense/middleware-guard";
 
 /**
  * Next.js Edge Route Guard & Identity Injection Middleware (ADR-002 & ADR-003)
@@ -35,6 +36,8 @@ const PROTECTED_ROUTES: RouteProtection[] = [
   { path: "/api/analytics/funnel", isApi: true, minRole: "ADMIN" },
   { path: "/api/admin/commercial", isApi: true, minRole: "ADMIN" },
   { path: "/api/admin/approvals", isApi: true, minRole: "ADMIN" },
+  { path: "/api/admin/bot-defense", isApi: true, minRole: "ADMIN" },
+  { path: "/api/admin/growth", isApi: true, minRole: "ADMIN" },
 
   // Creator & Authenticated routes
   { path: "/studio", isApi: false, minRole: "CREATOR" },
@@ -56,7 +59,11 @@ const PUBLIC_API_EXEMPTIONS = [
   "/api/auth",
   "/api/webhooks",
   "/api/internal/email-health",
+  "/api/internal/bot-incident",
+  "/api/cron/retention",
   "/api/admin/agent-sync",
+  "/api/admin/growth/sync",
+  "/api/security/bot-beacon",
 ];
 
 function getRouteProtection(pathname: string): RouteProtection | null {
@@ -88,7 +95,10 @@ function constantTimeSecretCompare(provided: string | null, expected: string | u
   return diff === 0;
 }
 
-export async function middleware(request: NextRequest) {
+export async function middleware(
+  request: NextRequest,
+  event?: { waitUntil?: (promise: Promise<unknown>) => void }
+) {
   const { pathname } = request.nextUrl;
 
   // Embed CORS preflight handling
@@ -123,6 +133,14 @@ export async function middleware(request: NextRequest) {
   requestHeaders.delete(AUTH_HEADERS.USER_EMAIL);
   requestHeaders.delete(AUTH_HEADERS.USER_STATUS);
 
+  const resolvedRouteLocale =
+    pathname === "/pt" || pathname.startsWith("/pt/")
+      ? "pt-BR"
+      : pathname === "/es" || pathname.startsWith("/es/")
+        ? "es"
+        : "en";
+  requestHeaders.set("x-orbitflow-locale", resolvedRouteLocale);
+
   // Check if internal system request with verified secret (constant-time comparison)
   const internalSecret = request.headers.get("x-internal-secret");
   const isInternalAuthorized = constantTimeSecretCompare(
@@ -136,6 +154,15 @@ export async function middleware(request: NextRequest) {
         headers: requestHeaders,
       },
     });
+  }
+
+  // 1.5 Lightweight Behavioral Bot Defense ($0 Local System-One)
+  const botBlocked = await evaluateBotDefenseMiddleware(
+    request,
+    event?.waitUntil ? (p) => event.waitUntil?.(p) : undefined
+  );
+  if (botBlocked) {
+    return botBlocked;
   }
 
   // 2. Extract and cryptographically verify session or bearer token
@@ -280,6 +307,6 @@ export const config = {
      * - embed script (/embed/scroll-world.js)
      * - non-API static public assets (images, styles, scripts)
      */
-    "/((?!_next/static|_next/image|favicon.ico|embed/|(?!api(?:/|$)).*\\.(?:svg|png|jpg|jpeg|gif|webp|css|js)$).*)",
+    "/((?!_next/static|_next/image|favicon.ico|embed/|api/internal/bot-incident|(?!api(?:/|$)).*\\.(?:svg|png|jpg|jpeg|gif|webp|css|js)$).*)",
   ],
 };

@@ -66,6 +66,10 @@ export function ScrubMediaLayers({
       <img
         src={posterSrc}
         alt=""
+        width={1920}
+        height={1080}
+        loading={posterFetchPriority === "high" ? "eager" : "lazy"}
+        decoding="async"
         aria-hidden="true"
         fetchPriority={posterFetchPriority}
         className={`absolute inset-0 w-full h-full ${mediaClassName} pointer-events-none select-none ${

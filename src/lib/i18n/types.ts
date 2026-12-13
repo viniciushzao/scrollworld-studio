@@ -5,7 +5,7 @@ import type {
   DashboardAdminTranslations,
 } from "./types-modules";
 
-export type SupportedLocale = "en" | "pt-BR" | "zh-CN";
+export type SupportedLocale = "en" | "pt-BR" | "es" | "zh-CN";
 
 export interface LanguageOption {
   code: SupportedLocale;
@@ -17,6 +17,7 @@ export interface LanguageOption {
 export const SUPPORTED_LANGUAGES: LanguageOption[] = [
   { code: "en", name: "English", nativeName: "English", flag: "🇺🇸" },
   { code: "pt-BR", name: "Portuguese (Brazil)", nativeName: "Português (Brasil)", flag: "🇧🇷" },
+  { code: "es", name: "Spanish", nativeName: "Español", flag: "🇪🇸" },
   { code: "zh-CN", name: "Chinese (Simplified)", nativeName: "简体中文", flag: "🇨🇳" },
 ];
 

@@ -187,6 +187,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
     return {
       title: "Experience Not Found — Orbit Flow Space",
       description: "The requested interactive spatial scroll project was not found.",
+      robots: { index: false, follow: false },
     };
   }
 
@@ -201,6 +202,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
     description:
       project.description ||
       "Ultra-smooth 60 FPS hardware-accelerated video scroll world created with Orbit Flow Space.",
+    robots: { index: false, follow: false },
     openGraph: {
       title: `${project.title} — Orbit Flow Space Preview`,
       description: project.description || "Continuous spatial scroll experience",

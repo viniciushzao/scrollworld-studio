@@ -143,7 +143,7 @@ export function DualPreview({
 
         <div className="mt-2.5 z-10 pointer-events-none">
           <span className="inline-flex items-center px-3 py-1 rounded-full bg-white/80 dark:bg-black/60 backdrop-blur-md border border-black/[0.08] dark:border-white/10 text-[11px] font-medium text-[#6e6e73] dark:text-[#a1a1aa] shadow-sm text-center">
-            {HINT_COPY[locale] ?? HINT_COPY["pt-BR"]}
+            {HINT_COPY[locale === "es" ? "en" : locale] ?? HINT_COPY["pt-BR"]}
           </span>
         </div>
       </div>

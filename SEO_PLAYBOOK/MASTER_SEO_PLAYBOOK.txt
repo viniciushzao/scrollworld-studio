@@ -1,0 +1,127 @@
+# PLANO GERAL DE SEO: RASTREAMENTO, INDEXAÇÃO, RANKING E MENÇÕES EM IA
+
+## 🎯 Seu Papel no Antigravity
+Você é o agente responsável por manter e otimizar este site em produção. Seu objetivo é ler nosso código, adaptar este plano para a tecnologia do nosso site e aplicar as boas práticas oficiais do Google para que o site:
+1. Seja rastreado e indexado sem erros técnicos.
+2. Suba de posição nos sistemas de classificação do Google.
+3. Seja mencionado e receba links nos recursos de IA (Visões Gerais Criadas por IA e Modo IA).
+
+---
+
+## 🔍 PASSO 0: Raio-X e Personalização (Faça Isso Primeiro)
+Analise os arquivos do projeto para identificar nossa tecnologia (HTML, React, Next.js, Vue, Astro, WordPress, PHP, Node, etc.) e confirme com o usuário humano estes 4 pontos antes de alterar o código:
+1. **Domínio principal (`https://...`):** Qual é a URL oficial do site e qual região/país o negócio atende?
+2. **Autoria e Especialidade (E-E-A-T):** Quem são as pessoas ou a empresa por trás do site e quais são suas qualificações reais?
+3. **Mapa de Páginas:**
+   - Quais páginas são **públicas e principais** (devem aparecer no Google)?
+   - Quais páginas têm **análises, comparativos ou recomendações** de produtos/serviços?
+   - Quais páginas são **privadas ou sem valor de busca** (ex.: `/obrigado`, `/login` -> usar `noindex`)?
+   - Quais rotas geram **URLs repetidas/infinitas** (ex.: busca interna `/busca?q=`, filtros, carrinho -> bloquear no `robots.txt`)?
+4. **Política de IA:** Confirmar que o site quer máxima visibilidade e menções na Pesquisa e nos recursos de IA (padrão: aberto).
+
+Com essas respostas, execute os 6 passos práticos abaixo nos arquivos do site.
+
+---
+
+## 🧹 PASSO 1: Limpeza do `<head>` e Controle de Bloqueios (`robots.txt` vs. `noindex`)
+
+1. **Mantenha apenas as 8 tags permitidas no `<head>`:**
+   - Verifique o código e o HTML renderizado: dentro do `<head>` só podem existir `<title>`, `<meta>`, `<link>`, `<script>`, `<style>`, `<base>`, `<noscript>` e `<template>`.
+   - **Remova do `<head>`** qualquer `<img>`, `<iframe>` ou `<div>` (mova para o `<body>`), pois qualquer tag inválida faz o Google parar de ler o `<head>` e ignorar as metatags que vêm abaixo.
+2. **Apague tags e arquivos que o Google ignora:**
+   - Remova `<meta name="keywords">`, `<link rel="next">`, `<link rel="prev">`, `nositelinkssearchbox`, a regra `crawl-delay` no `robots.txt` e arquivos não oficiais como `llms.txt`.
+3. **Separe `robots.txt` (Rastreamento) de `noindex` (Indexação):**
+   - **Para tirar uma página do Google (`noindex`):** Coloque `<meta name="robots" content="noindex">` no HTML (ou cabeçalho HTTP `X-Robots-Tag: noindex` para PDFs e documentos).
+   - **Para poupar o servidor (`/robots.txt`):** Crie `/robots.txt` na raiz (UTF-8, < 500 KiB) e use `Disallow:` em buscas internas (`/busca`, `/*?q=`), filtros combinados e carrinhos.
+   - **Regra de ouro (Proibido errar):** Nunca bloqueie no `robots.txt` uma página que tem `noindex` (se bloquear, o Google não entra na página para ler o `noindex`) e **nunca bloqueie** arquivos `.js`, `.css` ou imagens públicas.
+4. **Libere Snippets Ricos e Configure Controles de IA:**
+   - Nas páginas públicas, use: `<meta name="robots" content="index, follow, max-image-preview:large">`.
+   - Use `<span data-nosnippet>` apenas em avisos legais ou rodapés que não devam aparecer nos resumos da busca ou nas Visões Gerais de IA.
+
+---
+
+## 🧭 PASSO 2: URLs Limpas, Links Rastreáveis e Sitemap Confiável
+
+1. **Padronize as URLs:**
+   - Use palavras descritivas separadas por **hifens (`-`)**, nunca sublinhados (`_`).
+   - Não use `#` (fragmentos) para mudar o conteúdo da página.
+   - Use caminhos a partir da raiz (`/pasta/pagina`) ou absolutos para evitar loops de links relativos quebrados, e nunca coloque IDs de sessão na URL.
+   - Adicione `<link rel="canonical" href="URL_OFICIAL_COMPLETA" />` em todas as páginas e configure redirecionamento permanente **`301`** para qualquer URL antiga que mudou (use `hreflang` se o site tiver outros idiomas).
+2. **Garanta Links 100% Rastreáveis:**
+   - Troque qualquer elemento de navegação feito com `<span onClick>`, `<div onClick>`, `<button>` ou `javascript:` por tags **`<a href="URL_REAL">`** reais.
+   - **Texto âncora claro:** Substitua textos vagos como *"clique aqui"* ou *"saiba mais"* por textos que descrevam a página de destino. Se o link for apenas uma imagem (`<a><img ...></a>`), preencha obrigatoriamente o atributo `alt` da imagem.
+   - Em links externos pagos, de afiliados ou comentários de usuários, adicione `rel="sponsored"`, `rel="ugc"` ou `rel="nofollow"`.
+3. **Crie um `sitemap.xml` Limpo:**
+   - Liste no `sitemap.xml` **apenas** URLs canônicas públicas que retornam status `200 OK` (zero URLs com `301`, `404` ou `noindex`).
+   - Use a tag `<lastmod>` apenas com a data real da última edição relevante da página e remova `<priority>` e `<changefreq>`.
+   - Se o site passar de 50.000 URLs ou 50 MB, divida em vários sitemaps usando um índice `<sitemapindex>`.
+   - Declare `Sitemap: https://DOMINIO/sitemap.xml` na última linha do `/robots.txt`.
+
+---
+
+## ⚙️ PASSO 3: JavaScript, Lazy Loading, Servidor e Fim dos Erros `Soft 404`
+
+1. **Ajuste o JavaScript para o Renderizador do Google (Chromium / WRS):**
+   - **Sem `noindex` no HTML inicial:** Páginas públicas nunca podem ter `noindex` no HTML bruto do servidor (senão o Google pula a renderização e nem roda o JavaScript).
+   - **Sem depender de estado ou permissões:** O conteúdo principal deve carregar sem exigir `cookies`, `localStorage`, `sessionStorage`, permissões de GPS/câmera ou `WebSockets` sem fallback HTTP.
+   - **Cache e Web Components:** Use hash no nome dos arquivos estáticos (`app.8f92a.js`) e use `<slot>` se houver Shadow DOM.
+2. **Elimine Erros `Soft 404`:**
+   - **No servidor:** Qualquer URL ou produto que não existe deve retornar status HTTP **`404`** ou **`410`** real. Nunca retorne `200 OK` para página vazia/erro e **nunca redirecione erros 404 para a página inicial (`/`)**.
+   - **Em SPAs (React/Vue/Angular no cliente):** Se a API responder que o item não existe, injete `<meta name="robots" content="noindex">` no `<head>` via JS ou redirecione para uma rota que retorne status `404` real.
+3. **Lazy Loading e Rolagem Infinita:**
+   - Como o Googlebot não rola a tela manualmente nem clica em botões, carregue imagens e seções automaticamente quando entrarem na área visível usando `loading="lazy"` (exceto na imagem principal do topo/LCP) ou `IntersectionObserver`.
+   - Se houver rolagem infinita, crie páginas reais (`?page=2`, `?page=3`) com links `<a href="?page=2">` no HTML e atualize a URL via API History.
+4. **Saúde do Servidor e Usabilidade (Core Web Vitals):**
+   - Garanta HTTPS, layout responsivo para celular e defina `width` e `height` em todas as imagens.
+   - Mantenha arquivos HTML abaixo de **15 MB**, ative compactação (`Brotli` ou `gzip`) e configure os cabeçalhos `ETag` e `Last-Modified` para que o servidor responda com **`304 Not Modified`** quando o conteúdo não tiver mudado.
+
+---
+
+## 🏆 PASSO 4: Sistemas de Classificação (Ranking), Conteúdo Útil e Avaliações
+
+1. **Alinhe o Site aos Sistemas Automatizados de Classificação do Google:**
+   - **Compreensão Semântica (BERT, MUM, RankBrain, Neural Matching):** Escreva com linguagem natural cobrindo o significado completo da busca, sinônimos e dúvidas relacionadas, sem repetir palavras-chave de forma robótica (e sem depender de nome de domínio com palavra-chave exata).
+   - **Consolidação contra Duplicidade (Sistema de Diversidade de Sites e Eliminação de Duplicação):** Como o Google geralmente mostra no máximo 2 resultados do mesmo site para uma busca, **não crie várias páginas quase iguais**. Una páginas parecidas em um único guia completo e forte.
+   - **Originalidade e Frescor (Conteúdo Original e Sistemas de Atualização/QDF):** Traga dados, exemplos ou testes próprios em vez de só resumir outros sites, e mantenha datas, preços e informações do ano sempre atualizados.
+   - **Contexto Local:** Deixe claro no texto, no rodapé e nos dados estruturados a localização geográfica (cidade, estado ou país) atendida pelo negócio.
+   - **E-E-A-T e Uso Responsável de IA (Conteúdo Útil e SpamBrain):** Mostre claramente **Quem** criou o conteúdo (perfil do autor e página *"Sobre Nós"*), **Como** foi feito e **Por quê** (foco em ajudar o leitor). Se usar IA como apoio, faça revisão humana rigorosa contra erros factuais e **nunca** gere páginas rasas em massa.
+2. **Aplique asRegras do Sistema de Avaliações (`reviews-system`):**
+   - Em qualquer página que analise produtos/serviços, compare opções (*"X vs. Y"*) ou recomende *"os melhores"*, estruture o conteúdo com:
+     - Provas reais de experiência própria (fotos originais, vídeos ou testes práticos além do material do fabricante).
+     - Medidas quantitativas de desempenho e critérios claros de decisão da categoria.
+     - Vantagens e desvantagens honestas (prós e contras reais) e escolhas de design que afetam o usuário.
+     - Comparação direta com concorrentes e explicação de como o item evoluiu em relação a versões anteriores.
+     - Justificativa baseada em experiência prática ao declarar algo como "melhor" (e contexto suficiente nas listas resumidas).
+     - Links para mais de um vendedor (caso a página tenha links de compra).
+
+---
+
+## ✨ PASSO 5: On-Page, Dados Estruturados e Menções nos Recursos de IA
+
+1. **Títulos, Descrições e Cabeçalhos Únicos:**
+   - Toda página deve ter um `<title>` único (`[Assunto Claro] | [Marca]`), uma `<meta name="description">` única que convide ao clique e um único `<h1>` seguido por `<h2>` e `<h3>` organizados.
+2. **Estrutura para Ser Mencionado nas Visões Gerais de IA e Modo IA (RAG):**
+   - Logo abaixo de cada subtítulo (`<h2>` ou `<h3>`) que faz uma pergunta ou aborda um subtópico, escreva um parágrafo inicial direto, claro e factual respondendo ao ponto principal — isso facilita que os sistemas de IA do Google usem seu site como fonte e exibam o link de atribuição.
+   - Combine o texto com tabelas comparativas, listas organizadas e imagens nítidas com atributo `alt` descritivo.
+3. **Dados Estruturados (`JSON-LD` Schema.org):**
+   - Adicione marcação `<script type="application/ld+json">` adequada à página (`Organization`, `WebSite`, `Article`, `Product`, `Service`, `FAQPage`, `LocalBusiness`, `BreadcrumbList`).
+   - **Regra obrigatória:** Tudo o que estiver no JSON-LD deve estar 100% visível no texto da página para o usuário humano (e sincronizado com o Google Merchant Center, se for loja virtual).
+
+---
+
+## ✅ PASSO 6: Revisão no Navegador e Guia Pós-Implementação para o Humano
+
+1. **Checklist Obrigatório do Agente no `/browser` e Terminal (Rode antes de encerrar):**
+   - [ ] O `<head>` renderizado tem **apenas** as 8 tags permitidas? (`Array.from(document.head.children)` sem `IMG`, `IFRAME` ou `DIV`).
+   - [ ] Nenhuma página pública tem `noindex` no HTML bruto, e nenhuma página com `noindex` está bloqueada no `/robots.txt`?
+   - [ ] Todos os links são `<a href="URL_REAL">` com texto âncora descritivo (ou `alt` nas imagens)?
+   - [ ] Uma URL inexistente retorna status `404` real (ou injeta `noindex` no SPA), sem gerar `Soft 404`?
+   - [ ] O `JSON-LD` é um JSON válido e reflete o texto visível na tela?
+2. **Orientações Finais para o Proprietário do Site (Search Console e Core Updates):**
+   - **Re-rastreamento no Search Console:** Se o `/robots.txt` mudou, clique em *"Solicitar um novo rastreamento"* no relatório de `robots.txt`. Para 1 a 5 páginas alteradas, use a **Inspeção de URL** (uma só vez); para muitas páginas, reenvie o `sitemap.xml` com `<lastmod>` atualizado.
+   - **Como agir em Core Updates e Spam Updates:**
+     - Consulte o **Painel de Status da Pesquisa Google** (`status.search.google.com`). Nunca mude o site no desespero durante uma atualização.
+     - Espere **1 semana após o fim oficial do update** e compare no Search Console (*Desempenho > Web, Imagens, Vídeo, Notícias*) com 1 semana antes do início do update.
+     - Se a queda foi pequena (ex.: posição 2 para 4), não mexa no que já funciona. Se foi grande (ex.: posição 4 para 29), revise a qualidade das páginas com olhar isento usando os critérios do Passo 4.
+     - **Nunca apague conteúdo útil no impulso:** só remova ou consolide páginas se tiver certeza de que foram feitas apenas para robôs e não ajudam pessoas. Lembre-se de que a recuperação nos sistemas automatizados leva de semanas a vários meses (ou até o próximo *Core Update*).
+   - **Feedback e Terceiros:** Desconfie de ferramentas externas que prometem "1º lugar garantido" (em auditorias, dê apenas permissão de *leitura* no Search Console). Caso identifique anomalias reais de ranqueamento ou spam de concorrentes após seguir todo este plano, utilize os formulários oficiais de feedback da Pesquisa Google.

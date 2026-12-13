@@ -837,3 +837,83 @@ model ContentSafetyReport {
   @@map("content_safety_reports")
 }
 
+enum GrowthChannel {
+  REDDIT
+  HUGGING_FACE
+  KAGGLE
+  G2_CAPTERRA
+  TRUSTPILOT
+  STACK_OVERFLOW
+  HACKER_NEWS
+  GITHUB
+  DEVTO
+}
+
+enum OpportunityStatus {
+  DISCOVERED
+  ANALYZED
+  PENDING_APPROVAL
+  APPROVED
+  PUBLISHED
+  REJECTED
+  FAILED
+}
+
+model GrowthOpportunity {
+  id              String            @id @default(cuid())
+  channel         GrowthChannel
+  externalId      String?           @unique @map("external_id")
+  url             String
+  title           String
+  author          String?
+  language        String            @default("en")
+  sourceSnippet   String            @map("source_snippet") @db.Text
+  intentScore     Int               @map("intent_score")
+  urgency         String
+  generatedAnswer String?           @map("generated_answer") @db.Text
+  utmUrl          String?           @map("utm_url")
+  status          OpportunityStatus @default(PENDING_APPROVAL)
+  publishedAt     DateTime?         @map("published_at")
+  createdAt       DateTime          @default(now()) @map("created_at")
+  updatedAt       DateTime          @updatedAt @map("updated_at")
+
+  citations       GeoCitationMetric[]
+
+  @@index([channel, status])
+  @@index([intentScore(sort: Desc)])
+  @@index([createdAt(sort: Desc)])
+  @@map("growth_opportunities")
+}
+
+model GeoCitationMetric {
+  id              String             @id @default(cuid())
+  opportunityId   String?            @map("opportunity_id")
+  opportunity     GrowthOpportunity? @relation(fields: [opportunityId], references: [id], onDelete: SetNull)
+  queryPrompt     String             @map("query_prompt")
+  llmEngine       String             @map("llm_engine")
+  brandMentioned  Boolean            @default(false) @map("brand_mentioned")
+  citationRank    Int?               @map("citation_rank")
+  rawResponse     String?            @map("raw_response") @db.Text
+  checkedAt       DateTime           @default(now()) @map("checked_at")
+
+  @@index([llmEngine, checkedAt(sort: Desc)])
+  @@map("geo_citation_metrics")
+}
+
+model BotIncidentLog {
+  id             String   @id @default(cuid())
+  sessionHash    String   @map("session_hash")
+  classification String
+  decision       String
+  probability    Float
+  score          Int
+  pathname       String
+  mp4Bytes       Int      @default(0) @map("mp4_bytes")
+  reasons        String[] @default([])
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([createdAt(sort: Desc)])
+  @@map("bot_incident_logs")
+}
+
+

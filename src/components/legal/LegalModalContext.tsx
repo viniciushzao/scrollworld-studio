@@ -118,7 +118,7 @@ export function LegalModalProvider({ children }: { children: React.ReactNode }) 
     }
   }, [activeTab, isOpen]);
 
-  const bundle = getLegalDocumentBundle(locale);
+  const bundle = getLegalDocumentBundle(locale === "es" ? "en" : locale);
 
   return (
     <LegalModalContext.Provider value={{ openLegalModal, closeLegalModal }}>

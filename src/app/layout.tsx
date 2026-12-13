@@ -1,10 +1,16 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import { Plus_Jakarta_Sans, Inter } from "next/font/google";
 import "./globals.css";
 import { AppShell } from "@/components/layout/AppShell";
 import { ThemeProvider } from "@/lib/theme/context";
 import { TrackingScripts } from "@/components/analytics/TrackingScripts";
-import { SITE_TITLE_DEFAULT, SITE_TITLE_TEMPLATE } from "@/constants/seo";
+import type { SupportedLocale } from "@/lib/i18n/types";
+import {
+  SITE_URL,
+  SITE_TITLE_DEFAULT,
+  SITE_TITLE_TEMPLATE,
+} from "@/constants/seo";
 
 export const viewport = {
   width: "device-width",
@@ -30,22 +36,37 @@ const inter = Inter({
 });
 
 export const metadata: Metadata = {
-  metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000"),
+  metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL || SITE_URL),
   title: {
     default: SITE_TITLE_DEFAULT,
     template: SITE_TITLE_TEMPLATE,
   },
   description:
     "Orbit Flow Space generates continuous frame-locked 60 FPS interactive video worlds with generative AI, zero buffering, and instant scroll-driven playback.",
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      "max-image-preview": "large",
+      "max-snippet": -1,
+    },
+  },
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const headerStore = await headers();
+  const headerLocale = headerStore.get("x-orbitflow-locale");
+  const initialLocale: SupportedLocale =
+    headerLocale === "pt-BR" || headerLocale === "es" ? headerLocale : "en";
+
   return (
-    <html lang="en" className={`${jakarta.variable} ${inter.variable}`} suppressHydrationWarning>
+    <html lang={initialLocale} className={`${jakarta.variable} ${inter.variable}`} suppressHydrationWarning>
       <head>
         <script
           dangerouslySetInnerHTML={{
@@ -87,15 +108,19 @@ export default function RootLayout({
                 }
               } catch (e) {}
               try {
-                var primaryLocale = localStorage.getItem('orbitflow_locale');
-                var legacyLocale = localStorage.getItem('scrollworld_locale');
-                var savedLocale = (primaryLocale === 'en' || primaryLocale === 'pt-BR' || primaryLocale === 'zh-CN')
-                  ? primaryLocale
-                  : (legacyLocale === 'en' || legacyLocale === 'pt-BR' || legacyLocale === 'zh-CN')
-                    ? legacyLocale
-                    : null;
-                if (savedLocale) {
-                  document.documentElement.lang = savedLocale;
+                var p = window.location.pathname || '/';
+                var isSeoRoute = p === '/' || p === '/pt' || p === '/es' || p.indexOf('/pt/') === 0 || p.indexOf('/es/') === 0 || p.indexOf('/about') === 0 || p.indexOf('/samsung-s26-ultra') === 0 || p.indexOf('/demonstracao-vendas') === 0 || p.indexOf('/alternatives') === 0 || p.indexOf('/use-cases') === 0 || p.indexOf('/privacidade') === 0 || p.indexOf('/termos') === 0;
+                if (!isSeoRoute) {
+                  var primaryLocale = localStorage.getItem('orbitflow_locale');
+                  var legacyLocale = localStorage.getItem('scrollworld_locale');
+                  var savedLocale = (primaryLocale === 'en' || primaryLocale === 'pt-BR' || primaryLocale === 'es' || primaryLocale === 'zh-CN')
+                    ? primaryLocale
+                    : (legacyLocale === 'en' || legacyLocale === 'pt-BR' || legacyLocale === 'es' || legacyLocale === 'zh-CN')
+                      ? legacyLocale
+                      : null;
+                  if (savedLocale) {
+                    document.documentElement.lang = savedLocale;
+                  }
                 }
               } catch (e) {}
             `,
@@ -133,7 +158,7 @@ export default function RootLayout({
       <body>
         <TrackingScripts />
         <ThemeProvider defaultTheme="dark">
-          <AppShell>{children}</AppShell>
+          <AppShell initialLocale={initialLocale}>{children}</AppShell>
         </ThemeProvider>
       </body>
     </html>

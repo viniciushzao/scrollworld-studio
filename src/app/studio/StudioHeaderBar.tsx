@@ -72,7 +72,7 @@ export function StudioHeaderBar({
   onExportConflict,
 }: StudioHeaderBarProps) {
   const { locale, dict } = useTranslation();
-  const copy = HEADER_COPY[locale] ?? HEADER_COPY["pt-BR"];
+  const copy = HEADER_COPY[locale === "es" ? "en" : locale] ?? HEADER_COPY["pt-BR"];
   const [isDownloadingZip, setIsDownloadingZip] = useState(false);
   const [zipError, setZipError] = useState<string | null>(null);
   const isMountedRef = useRef(true);

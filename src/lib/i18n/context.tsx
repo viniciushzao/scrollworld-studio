@@ -15,6 +15,29 @@ import {
   SUPPORTED_LANGUAGES,
 } from "./types";
 import { en } from "./locales/en";
+import { ptBR } from "./locales/pt-BR";
+import { es } from "./locales/es";
+
+function getSyncDictionary(locale: SupportedLocale): TranslationDictionary | undefined {
+  if (locale === "en") return en;
+  if (locale === "pt-BR") return ptBR;
+  if (locale === "es") return es;
+  return undefined;
+}
+
+function isPublicSeoPathname(pathname: string): boolean {
+  if (pathname === "/" || pathname === "/pt" || pathname === "/es") return true;
+  if (pathname.startsWith("/pt/") || pathname.startsWith("/es/")) return true;
+  return (
+    pathname.startsWith("/about") ||
+    pathname.startsWith("/samsung-s26-ultra") ||
+    pathname.startsWith("/demonstracao-vendas") ||
+    pathname.startsWith("/alternatives") ||
+    pathname.startsWith("/use-cases") ||
+    pathname.startsWith("/privacidade") ||
+    pathname.startsWith("/termos")
+  );
+}
 
 export interface I18nContextType {
   locale: SupportedLocale;
@@ -77,8 +100,10 @@ async function loadLocaleDictionary(
   targetLocale: Exclude<SupportedLocale, "en">
 ): Promise<TranslationDictionary | undefined> {
   if (targetLocale === "pt-BR") {
-    const mod = await import("./locales/pt-BR");
-    return mod.ptBR ?? mod.default;
+    return ptBR;
+  }
+  if (targetLocale === "es") {
+    return es;
   }
   const mod = await import("./locales/zh-CN");
   return mod.zhCN ?? mod.default;
@@ -106,12 +131,21 @@ const I18nContext = createContext<I18nContextType>({
   dict: en,
 });
 
-export function I18nProvider({ children }: { children: React.ReactNode }) {
-  const [locale, setLocaleState] = useState<SupportedLocale>("en");
-  const [dict, setDict] = useState<TranslationDictionary>(en);
+export function I18nProvider({
+  children,
+  initialLocale = "en",
+}: {
+  children: React.ReactNode;
+  initialLocale?: SupportedLocale;
+}) {
+  const initialDict = getSyncDictionary(initialLocale) ?? en;
+  const [locale, setLocaleState] = useState<SupportedLocale>(initialLocale);
+  const [dict, setDict] = useState<TranslationDictionary>(initialDict);
   const requestIdRef = useRef<number>(0);
   const loadedDictsRef = useRef<Partial<Record<SupportedLocale, TranslationDictionary>>>({
     en,
+    "pt-BR": ptBR,
+    es,
   });
 
   const changeLocale = useCallback(async (newLocale: SupportedLocale): Promise<void> => {
@@ -164,6 +198,11 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     try {
+      const currentPath = typeof window !== "undefined" ? window.location.pathname : "/";
+      if (initialLocale !== "en" || isPublicSeoPathname(currentPath)) {
+        syncLocaleMetadata(initialLocale);
+        return;
+      }
       const savedLocale = (localStorage.getItem(STORAGE_KEY) ||
         localStorage.getItem(LEGACY_STORAGE_KEY)) as SupportedLocale | null;
       if (savedLocale && SUPPORTED_LANGUAGES.some((l) => l.code === savedLocale)) {
@@ -173,6 +212,8 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
       const browserLang = typeof navigator !== "undefined" ? navigator.language : "";
       if (browserLang.startsWith("pt")) {
         void changeLocale("pt-BR");
+      } else if (browserLang.startsWith("es")) {
+        void changeLocale("es");
       } else if (browserLang.startsWith("zh")) {
         void changeLocale("zh-CN");
       } else {
@@ -181,7 +222,7 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // Ignore storage or navigator errors in restricted environments.
     }
-  }, [changeLocale]);
+  }, [changeLocale, initialLocale]);
 
   const t = useCallback(
     (

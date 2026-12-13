@@ -5,9 +5,10 @@ import { ArrowDown, TrendingUp, Layers } from "lucide-react";
 import { OrbitFlowIcon } from "@/components/brand/OrbitFlowLogo";
 import { useTranslation } from "@/lib/i18n/context";
 
-export function CommercialTransitionBridge() {
+export function CommercialTransitionBridge({ asH1 = false }: { asH1?: boolean } = {}) {
   const { dict } = useTranslation();
   const cb = dict.commercialBridge;
+  const HeadingTag = asH1 ? "h1" : "h2";
 
   return (
     <section className="relative w-full max-w-full bg-black text-white py-16 sm:py-20 px-4 sm:px-6 lg:px-8 border-t border-b border-white/10 overflow-hidden">
@@ -20,12 +21,12 @@ export function CommercialTransitionBridge() {
           <span>{cb.badge}</span>
         </div>
 
-        <h2 className="text-3xl sm:text-5xl font-extrabold tracking-tight text-white leading-tight">
+        <HeadingTag className="text-3xl sm:text-5xl font-extrabold tracking-tight text-white leading-tight">
           {cb.titleStart} <br />
           <span className="bg-gradient-to-r from-cyan-400 via-teal-300 to-blue-500 bg-clip-text text-transparent">
             {cb.titleHighlight}
           </span>
-        </h2>
+        </HeadingTag>
 
         <p className="text-zinc-400 text-sm sm:text-base max-w-2xl mx-auto leading-relaxed">
           {cb.description}

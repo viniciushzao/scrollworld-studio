@@ -15,7 +15,7 @@ export function LegalDocumentPage({ tab }: { tab: LegalDocTab }) {
     setHasMounted(true);
   }, []);
 
-  const effectiveLocale = hasMounted ? locale : "pt-BR";
+  const effectiveLocale = hasMounted ? (locale === "es" ? "en" : locale) : "pt-BR";
   const bundle = getLegalDocumentBundle(effectiveLocale);
   const isTerms = tab === "terms";
   const sections = isTerms ? bundle.termsSections : bundle.privacySections;

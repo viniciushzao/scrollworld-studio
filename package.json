@@ -22,6 +22,8 @@
     "test:commercial:step3": "node ./node_modules/tsx/dist/cli.mjs tests/step03-commercial-admin-ui.ts",
     "test:commercial:step4": "node ./node_modules/tsx/dist/cli.mjs tests/step04-local-agents-runtime.ts",
     "agent:start": "node ./node_modules/tsx/dist/cli.mjs local-agent-server/src/index.ts",
+    "agent:growth": "node ./node_modules/tsx/dist/cli.mjs local-agent-server/src/growth/growth-daemon.ts",
+    "seo:indexnow": "node ./node_modules/tsx/dist/cli.mjs scripts/seo-indexnow-ping.ts",
     "prisma:seed": "node --env-file=.env ./node_modules/tsx/dist/cli.mjs prisma/seed.ts",
     "prisma:generate": "prisma generate",
     "prisma:push": "prisma db push"

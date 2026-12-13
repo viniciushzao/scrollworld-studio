@@ -1,59 +1,17 @@
 import type { Metadata } from "next";
 import { LandingView } from "@/components/landing/LandingView";
+import { buildHomeMetadata } from "@/services/seo/localized-metadata";
 import {
-  SITE_URL,
-  SITE_NAME,
-  SITE_HANDLE,
-  SITE_TITLE_DEFAULT,
-  SITE_KEYWORDS,
-  OG_IMAGE_PATH,
-  OG_IMAGE_WIDTH,
-  OG_IMAGE_HEIGHT,
-  AUTHOR_NAME,
-} from "@/constants/seo";
-import {
+  generateOrganizationJsonLd,
   generateSoftwareApplicationJsonLd,
   generateGalaxyS26CaseStudyJsonLd,
   generateGalaxyS26VideoObjectJsonLd,
   generateWebSiteJsonLd,
+  generateFaqPageJsonLd,
 } from "@/services/seo";
 
-const LANDING_DESCRIPTION =
-  "Orbit Flow Space generates continuous frame-locked 60 FPS interactive video worlds with generative AI, zero buffering, and instant scroll-driven playback.";
-
 export const metadata: Metadata = {
-  title: SITE_TITLE_DEFAULT,
-  description: LANDING_DESCRIPTION,
-  keywords: SITE_KEYWORDS,
-  authors: [{ name: AUTHOR_NAME, url: SITE_URL }],
-  alternates: {
-    canonical: SITE_URL,
-  },
-  openGraph: {
-    type: "website",
-    locale: "en_US",
-    alternateLocale: ["pt_BR", "zh_CN"],
-    url: SITE_URL,
-    siteName: SITE_NAME,
-    title: SITE_TITLE_DEFAULT,
-    description: LANDING_DESCRIPTION,
-    images: [
-      {
-        url: OG_IMAGE_PATH,
-        width: OG_IMAGE_WIDTH,
-        height: OG_IMAGE_HEIGHT,
-        alt: "Orbit Flow Space - Galaxy S26 Ultra 60 FPS Showcase",
-      },
-    ],
-  },
-  twitter: {
-    card: "summary_large_image",
-    site: SITE_HANDLE,
-    creator: SITE_HANDLE,
-    title: SITE_TITLE_DEFAULT,
-    description: LANDING_DESCRIPTION,
-    images: [OG_IMAGE_PATH],
-  },
+  ...buildHomeMetadata("en"),
   robots: {
     index: true,
     follow: true,
@@ -67,8 +25,10 @@ export const metadata: Metadata = {
 };
 
 export default function HomePage() {
+  const organizationJsonLd = generateOrganizationJsonLd();
   const websiteJsonLd = generateWebSiteJsonLd();
   const softwareAppJsonLd = generateSoftwareApplicationJsonLd();
+  const faqPageJsonLd = generateFaqPageJsonLd();
   const galaxyCaseStudyJsonLd = generateGalaxyS26CaseStudyJsonLd();
   const galaxyVideoJsonLd = generateGalaxyS26VideoObjectJsonLd();
 
@@ -77,19 +37,27 @@ export default function HomePage() {
       {/* Schema.org Structured Data (JSON-LD) for SEO */}
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(websiteJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(organizationJsonLd).replace(/</g, "\\u003c") }}
       />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(softwareAppJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(websiteJsonLd).replace(/</g, "\\u003c") }}
       />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(galaxyCaseStudyJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(softwareAppJsonLd).replace(/</g, "\\u003c") }}
       />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(galaxyVideoJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(faqPageJsonLd).replace(/</g, "\\u003c") }}
+      />
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(galaxyCaseStudyJsonLd).replace(/</g, "\\u003c") }}
+      />
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(galaxyVideoJsonLd).replace(/</g, "\\u003c") }}
       />
 
       {/* Main Landing Page Experience */}
