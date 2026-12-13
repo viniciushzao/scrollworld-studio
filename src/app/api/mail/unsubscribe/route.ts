@@ -25,6 +25,15 @@ async function processOptOut(token: string | null): Promise<{ ok: boolean; email
   return { ok: true, email: verified.email };
 }
 
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 export async function GET(request: NextRequest): Promise<NextResponse> {
   const token = request.nextUrl.searchParams.get("token");
   const result = await processOptOut(token);
@@ -36,8 +45,9 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     );
   }
 
+  const safeEmail = escapeHtml(result.email || "");
   return new NextResponse(
-    `<!doctype html><html><body style="font-family:sans-serif;padding:32px;background:#0b0b0f;color:#f5f5f7"><h2>Descadastro confirmado</h2><p>O endereço <strong>${result.email}</strong> não receberá novos emails comerciais da OrbitFlow.</p></body></html>`,
+    `<!doctype html><html><body style="font-family:sans-serif;padding:32px;background:#0b0b0f;color:#f5f5f7"><h2>Descadastro confirmado</h2><p>O endereço <strong>${safeEmail}</strong> não receberá novos emails comerciais da OrbitFlow.</p></body></html>`,
     { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" } }
   );
 }

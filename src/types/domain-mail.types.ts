@@ -121,6 +121,7 @@ export interface OutboundSyncCheckResult {
     | "ALREADY_REPLIED"
     | "INVALID_EMAIL";
   suppressionReason?: MailSuppressionReason;
+  unsubscribeUrl?: string;
 }
 
 export interface OutboundSyncRecordInput {

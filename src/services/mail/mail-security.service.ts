@@ -107,12 +107,15 @@ export function verifyAgentSyncSecret(provided: string | null): boolean {
 }
 
 function getUnsubscribeSecret(): string {
-  return (
+  const configured =
     process.env.MAIL_UNSUBSCRIBE_SECRET?.trim() ||
     process.env.OTP_SECRET?.trim() ||
-    process.env.AUTH_SECRET?.trim() ||
-    "orbitflow-local-dev-unsubscribe-secret"
-  );
+    process.env.AUTH_SECRET?.trim();
+  if (configured) return configured;
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("MAIL_UNSUBSCRIBE_SECRET, OTP_SECRET, or AUTH_SECRET must be configured in production.");
+  }
+  return "orbitflow-local-dev-unsubscribe-secret";
 }
 
 export function createUnsubscribeToken(email: string): string {

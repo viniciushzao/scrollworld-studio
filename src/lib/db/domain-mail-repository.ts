@@ -118,11 +118,13 @@ export const DomainMailRepository = {
     const address = `${localPart}@${domain}`;
     const isCatchAll = Boolean(input.isCatchAll);
 
-    if (isCatchAll) {
-      await prisma.domainMailbox.updateMany({ where: { isCatchAll: true }, data: { isCatchAll: false } });
-    }
-    const row: MemMailbox = await prisma.domainMailbox.create({
-      data: { localPart, address, displayName: input.displayName.trim(), isActive: true, isCatchAll },
+    const row: MemMailbox = await prisma.$transaction(async (tx: typeof prisma) => {
+      if (isCatchAll) {
+        await tx.domainMailbox.updateMany({ where: { isCatchAll: true }, data: { isCatchAll: false } });
+      }
+      return tx.domainMailbox.create({
+        data: { localPart, address, displayName: input.displayName.trim(), isActive: true, isCatchAll },
+      });
     });
     return mapMailboxRow(row);
   },
@@ -154,23 +156,25 @@ export const DomainMailRepository = {
     patch: { isActive?: boolean; isCatchAll?: boolean; displayName?: string }
   ): Promise<DomainMailboxDTO | null> {
     if (useMemoryMode()) return DomainMailMemoryStore.updateMailbox(id, patch);
-    const existing = await prisma.domainMailbox.findUnique({ where: { id } });
-    if (!existing) return null;
-    if (patch.isCatchAll) {
-      await prisma.domainMailbox.updateMany({
-        where: { isCatchAll: true, id: { not: id } },
-        data: { isCatchAll: false },
+    const updated: MemMailbox | null = await prisma.$transaction(async (tx: typeof prisma) => {
+      const existing = await tx.domainMailbox.findUnique({ where: { id } });
+      if (!existing) return null;
+      if (patch.isCatchAll) {
+        await tx.domainMailbox.updateMany({
+          where: { isCatchAll: true, id: { not: id } },
+          data: { isCatchAll: false },
+        });
+      }
+      return tx.domainMailbox.update({
+        where: { id },
+        data: {
+          ...(typeof patch.isActive === "boolean" ? { isActive: patch.isActive } : {}),
+          ...(typeof patch.isCatchAll === "boolean" ? { isCatchAll: patch.isCatchAll } : {}),
+          ...(typeof patch.displayName === "string" ? { displayName: patch.displayName.trim() } : {}),
+        },
       });
-    }
-    const updated: MemMailbox = await prisma.domainMailbox.update({
-      where: { id },
-      data: {
-        ...(typeof patch.isActive === "boolean" ? { isActive: patch.isActive } : {}),
-        ...(typeof patch.isCatchAll === "boolean" ? { isCatchAll: patch.isCatchAll } : {}),
-        ...(typeof patch.displayName === "string" ? { displayName: patch.displayName.trim() } : {}),
-      },
     });
-    return mapMailboxRow(updated);
+    return updated ? mapMailboxRow(updated) : null;
   },
 
   async findMessageByRfcId(rfcMessageId: string): Promise<MailMessageDTO | null> {

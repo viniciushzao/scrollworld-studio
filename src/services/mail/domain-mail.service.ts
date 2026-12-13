@@ -10,6 +10,7 @@ import { BrevoEmailProvider } from "@/services/email/brevo.provider";
 import { DomainMailRepository } from "@/lib/db/domain-mail-repository";
 import {
   assertSafeHeaderValue,
+  createUnsubscribeToken,
   getConfiguredMailDomain,
   isValidEmailFormat,
   normalizeEmailAddress,
@@ -205,32 +206,43 @@ export const DomainMailService = {
     });
 
     const sanitizedHtml = payload.htmlBody ? sanitizeEmailHtml(payload.htmlBody) : null;
-    const saved = await DomainMailRepository.appendMessageToThread({
-      threadId: existingThread?.id,
-      mailboxId: mailbox.id,
-      subject: payload.subject.trim() || "(Sem assunto)",
-      externalEmail: fromNormalized,
-      externalName: payload.fromName?.trim() || null,
-      folder: "INBOX",
-      source: existingThread?.source ?? "INBOUND",
-      direction: "INBOUND",
-      fromEmail: fromNormalized,
-      fromName: payload.fromName?.trim() || null,
-      toEmail: toNormalized,
-      toName: mailbox.displayName,
-      textBody: payload.textBody,
-      htmlBody: sanitizedHtml,
-      rfcMessageId: payload.rfcMessageId ?? null,
-      inReplyTo: payload.inReplyTo ?? null,
-      references: payload.references ?? [],
-    });
+    try {
+      const saved = await DomainMailRepository.appendMessageToThread({
+        threadId: existingThread?.id,
+        mailboxId: mailbox.id,
+        subject: payload.subject.trim() || "(Sem assunto)",
+        externalEmail: fromNormalized,
+        externalName: payload.fromName?.trim() || null,
+        folder: "INBOX",
+        source: existingThread?.source ?? "INBOUND",
+        direction: "INBOUND",
+        fromEmail: fromNormalized,
+        fromName: payload.fromName?.trim() || null,
+        toEmail: toNormalized,
+        toName: mailbox.displayName,
+        textBody: payload.textBody,
+        htmlBody: sanitizedHtml,
+        rfcMessageId: payload.rfcMessageId ?? null,
+        inReplyTo: payload.inReplyTo ?? null,
+        references: payload.references ?? [],
+      });
 
-    return {
-      status: "INGESTED",
-      threadId: saved.threadId,
-      messageId: saved.message.id,
-      mailboxAddress: mailbox.address,
-    };
+      return {
+        status: "INGESTED",
+        threadId: saved.threadId,
+        messageId: saved.message.id,
+        mailboxAddress: mailbox.address,
+      };
+    } catch (err: unknown) {
+      const prismaCode =
+        typeof err === "object" && err !== null && "code" in err
+          ? (err as { code?: string }).code
+          : undefined;
+      if (prismaCode === "P2002" && payload.rfcMessageId) {
+        return { status: "DUPLICATE" };
+      }
+      throw err;
+    }
   },
 
   async checkOutboundEligibility(email: string): Promise<OutboundSyncCheckResult> {
@@ -251,7 +263,14 @@ export const DomainMailService = {
     if (hasReply) {
       return { email: normalized, allowed: false, reason: "ALREADY_REPLIED" };
     }
-    return { email: normalized, allowed: true, reason: "ALLOWED" };
+    const siteUrl = (process.env.NEXT_PUBLIC_APP_URL || process.env.APP_URL || "https://orbitflow.space").replace(/\/$/, "");
+    const unsubToken = createUnsubscribeToken(normalized);
+    return {
+      email: normalized,
+      allowed: true,
+      reason: "ALLOWED",
+      unsubscribeUrl: `${siteUrl}/api/mail/unsubscribe?token=${encodeURIComponent(unsubToken)}`,
+    };
   },
 
   async recordAgentOutbound(input: OutboundSyncRecordInput): Promise<MailMessageDTO> {
