@@ -107,9 +107,12 @@ services:
       R2_PUBLIC_URL: ${R2_PUBLIC_URL:-https://media.scrollworld.app}
       R2_PUBLIC_DOMAIN: ${R2_PUBLIC_DOMAIN:-}
       BREVO_API_KEY: ${BREVO_API_KEY:-}
-      BREVO_SENDER_NAME: ${BREVO_SENDER_NAME:-OrbitFlow Studio}
-      BREVO_SENDER_EMAIL: ${BREVO_SENDER_EMAIL:-nao-responda@scrollworld.studio}
+      BREVO_SENDER_NAME: ${BREVO_SENDER_NAME:-ScrollWorld Studio}
+      BREVO_SENDER_EMAIL: ${BREVO_SENDER_EMAIL:-support_@orbitflow.space}
       BREVO_WEBHOOK_SECRET: ${BREVO_WEBHOOK_SECRET:-}
+      MAIL_DOMAIN: ${MAIL_DOMAIN:-orbitflow.space}
+      MAIL_INBOUND_SECRET: ${MAIL_INBOUND_SECRET:-}
+      OUTBOUND_FROM_EMAIL: ${OUTBOUND_FROM_EMAIL:-commercial@orbitflow.space}
       OTP_SECRET: ${OTP_SECRET:-}
       OTP_TTL_MINUTES: ${OTP_TTL_MINUTES:-15}
       OTP_MAX_ATTEMPTS: ${OTP_MAX_ATTEMPTS:-5}
