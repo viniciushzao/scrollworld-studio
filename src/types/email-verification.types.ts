@@ -72,6 +72,11 @@ export interface BrevoSendEmailPayload {
   subject: string;
   htmlContent: string;
   textContent?: string;
+  sender?: {
+    name: string;
+    email: string;
+  };
+  replyTo?: string;
   otpCode?: string;
   tags?: string[];
   headers?: Record<string, string>;

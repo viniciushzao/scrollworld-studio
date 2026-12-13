@@ -916,4 +916,103 @@ model BotIncidentLog {
   @@map("bot_incident_logs")
 }
 
+enum MailDirection {
+  INBOUND
+  OUTBOUND
+}
+
+enum MailFolder {
+  INBOX
+  SENT
+  ARCHIVED
+  SPAM
+}
+
+enum MailThreadSource {
+  MANUAL
+  OUTBOUND_AGENT
+  INBOUND
+}
+
+enum MailSuppressionReason {
+  OPTED_OUT
+  HARD_BOUNCE
+  INVALID_EMAIL
+  SPAM_COMPLAINT
+}
+
+model DomainMailbox {
+  id          String       @id @default(cuid())
+  localPart   String       @map("local_part")
+  address     String       @unique
+  displayName String       @map("display_name")
+  isActive    Boolean      @default(true) @map("is_active")
+  isCatchAll  Boolean      @default(false) @map("is_catch_all")
+  threads     MailThread[]
+  createdAt   DateTime     @default(now()) @map("created_at")
+  updatedAt   DateTime     @updatedAt @map("updated_at")
+
+  @@index([isActive, isCatchAll])
+  @@map("domain_mailboxes")
+}
+
+model MailThread {
+  id            String           @id @default(cuid())
+  mailboxId     String           @map("mailbox_id")
+  mailbox       DomainMailbox    @relation(fields: [mailboxId], references: [id], onDelete: Cascade)
+  subject       String
+  externalEmail String           @map("external_email")
+  externalName  String?          @map("external_name")
+  folder        MailFolder       @default(INBOX)
+  source        MailThreadSource @default(INBOUND)
+  unreadCount   Int              @default(0) @map("unread_count")
+  repliedAt     DateTime?        @map("replied_at")
+  lastMessageAt DateTime         @default(now()) @map("last_message_at")
+  messages      MailMessage[]
+  createdAt     DateTime         @default(now()) @map("created_at")
+  updatedAt     DateTime         @updatedAt @map("updated_at")
+
+  @@index([mailboxId, lastMessageAt(sort: Desc)])
+  @@index([externalEmail])
+  @@index([folder, lastMessageAt(sort: Desc)])
+  @@map("mail_threads")
+}
+
+model MailMessage {
+  id                String        @id @default(cuid())
+  threadId          String        @map("thread_id")
+  thread            MailThread    @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  direction         MailDirection
+  fromEmail         String        @map("from_email")
+  fromName          String?       @map("from_name")
+  toEmail           String        @map("to_email")
+  toName            String?       @map("to_name")
+  subject           String
+  textBody          String        @db.Text @map("text_body")
+  htmlBody          String?       @db.Text @map("html_body")
+  rfcMessageId      String?       @unique @map("rfc_message_id")
+  inReplyTo         String?       @map("in_reply_to")
+  references        String[]      @default([])
+  providerMessageId String?       @map("provider_message_id")
+  createdAt         DateTime      @default(now()) @map("created_at")
+
+  @@index([threadId, createdAt])
+  @@index([rfcMessageId])
+  @@index([inReplyTo])
+  @@map("mail_messages")
+}
+
+model MailSuppression {
+  id        String                @id @default(cuid())
+  email     String                @unique
+  reason    MailSuppressionReason
+  source    String
+  createdAt DateTime              @default(now()) @map("created_at")
+  updatedAt DateTime              @updatedAt @map("updated_at")
+
+  @@index([reason])
+  @@map("mail_suppressions")
+}
+
+
 
