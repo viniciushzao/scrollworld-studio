@@ -51,6 +51,7 @@ function buildCsp(frameAncestors: string): string {
     "https://analytics.google.com",
     "https://stats.g.doubleclick.net",
     "https://*.google.com",
+    "https://cloudflareinsights.com",
     !prod ? "ws: wss:" : "",
   ]
     .filter(Boolean)
@@ -58,7 +59,7 @@ function buildCsp(frameAncestors: string): string {
 
   return `
     default-src 'self';
-    script-src 'self' 'unsafe-inline' ${!prod ? "'unsafe-eval'" : ""} https://challenges.cloudflare.com https://connect.facebook.net https://www.googletagmanager.com;
+    script-src 'self' 'unsafe-inline' ${!prod ? "'unsafe-eval'" : ""} https://challenges.cloudflare.com https://connect.facebook.net https://www.googletagmanager.com https://static.cloudflareinsights.com;
     style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;
     img-src 'self' blob: data: https: https://www.facebook.com https://www.google-analytics.com https://www.googletagmanager.com;
     media-src 'self' blob: data: https:;

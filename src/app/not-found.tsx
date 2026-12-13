@@ -12,7 +12,7 @@ export const metadata: Metadata = {
 
 export default function NotFound() {
   return (
-    <main className="min-h-[70vh] flex flex-col items-center justify-center px-6 py-20 text-center bg-background text-foreground">
+    <div className="min-h-[70vh] flex flex-col items-center justify-center px-6 py-20 text-center bg-background text-foreground">
       <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-mono tracking-wider uppercase border border-black/10 dark:border-white/15 bg-black/[0.03] dark:bg-white/[0.05] text-[#6e6e73] dark:text-[#a1a1aa] mb-6">
         HTTP 404 • Not Found
       </span>
@@ -36,6 +36,6 @@ export default function NotFound() {
           View Galaxy S26 Ultra Showcase
         </Link>
       </div>
-    </main>
+    </div>
   );
 }

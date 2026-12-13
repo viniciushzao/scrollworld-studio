@@ -50,20 +50,17 @@ export function S26StarterDownloadsBar() {
           </div>
         </div>
 
-        <a
-          href={STARTER_KIT_ZIP_HREF}
-          download={STARTER_KIT_ZIP_FILENAME}
-          className="w-full lg:w-auto shrink-0"
+        <Button
+          asChild
+          variant="applePrimary"
+          size="lg"
+          className="w-full lg:w-auto shrink-0 gap-2.5 px-6 text-xs sm:text-sm cursor-pointer shadow-lg shadow-[#00f3ff]/20"
         >
-          <Button
-            variant="applePrimary"
-            size="lg"
-            className="w-full lg:w-auto gap-2.5 px-6 text-xs sm:text-sm cursor-pointer shadow-lg shadow-[#00f3ff]/20"
-          >
+          <a href={STARTER_KIT_ZIP_HREF} download={STARTER_KIT_ZIP_FILENAME}>
             <FileArchive className="h-4 w-4" />
             <span>{d.ctaDownload}</span>
-          </Button>
-        </a>
+          </a>
+        </Button>
       </div>
 
       <div className="pt-4 border-t border-black/[0.06] dark:border-white/10 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">

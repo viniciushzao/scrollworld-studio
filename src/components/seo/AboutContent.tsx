@@ -100,7 +100,7 @@ export function AboutContent() {
   const c = ABOUT_COPY[resolvedLocale];
 
   return (
-    <main className="min-h-screen bg-background text-foreground py-16 px-4 sm:px-6 lg:px-8">
+    <div className="min-h-screen bg-background text-foreground py-16 px-4 sm:px-6 lg:px-8">
       <article className="mx-auto max-w-4xl space-y-10">
         <header className="space-y-4">
           <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-mono border border-black/10 dark:border-white/15 bg-black/[0.03] dark:bg-white/[0.05] text-[#0077b6] dark:text-[#00f3ff]">
@@ -164,6 +164,6 @@ export function AboutContent() {
           </div>
         </section>
       </article>
-    </main>
+    </div>
   );
 }
