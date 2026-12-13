@@ -1,0 +1,9 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "orbitflow-mail-inbound",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-01-01",
+  "vars": {
+    "WEBHOOK_URL": "https://orbitflow.space/api/webhooks/mail-inbound"
+  }
+}

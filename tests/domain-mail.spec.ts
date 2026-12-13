@@ -24,6 +24,8 @@ import { GET as mailboxesGet, POST as mailboxesPost } from "../src/app/api/admin
 import { GET as messagesGet, POST as messagesPost } from "../src/app/api/admin/mail/messages/route";
 import { GET as outboundSyncGet, POST as outboundSyncPost } from "../src/app/api/admin/mail/outbound-sync/route";
 import { POST as brevoWebhookPost } from "../src/app/api/webhooks/brevo/route";
+import { validateColdEmailStyle } from "../local-agent-server/src/email-style-validator";
+import { isEligibleForSend, type OutboundLead } from "../local-agent-server/outbound-sender";
 
 async function runDomainMailTests(): Promise<void> {
   process.env.MAIL_DOMAIN = "orbitflow.space";
@@ -359,11 +361,40 @@ async function runDomainMailTests(): Promise<void> {
       })
     );
     assert.equal(syncRecordRes.status, 201);
+
+    // Task 5: validateColdEmailStyle compatibility with List-Unsubscribe only in headers
+    const sampleLead: OutboundLead = {
+      tipo: "DTC",
+      nomeEmpresa: "Nordic Watch",
+      paisMercado: "US",
+      nichoSegmento: "Watches",
+      dominioSite: "nordicwatch.com",
+      emailContato: "hello@nordicwatch.com",
+      decisorResponsavel: "Alex",
+      cargoDecisor: "Founder",
+      scoreFit: 85,
+      statusFunil: "PENDENTE_ENVIO",
+      evidenciaPublica: "Static product photos on mobile",
+      assuntoProposta: "nordic watch product showcase",
+      corpoProposta:
+        "Alex,\n\nYour product pages use static photos on mobile where shoppers cannot inspect case finishing.\n\nTake a look at https://orbitflow.space and picture your product like that.\n\nWorth trying on one launch?",
+      fonteInvestigacao: "manual",
+    };
+    const styleCheck = validateColdEmailStyle({
+      subject: sampleLead.assuntoProposta,
+      body: sampleLead.corpoProposta,
+      prospectNames: [sampleLead.nomeEmpresa, sampleLead.decisorResponsavel],
+      maxWords: 65,
+      requireOrbitFlowLink: true,
+    });
+    assert.equal(styleCheck.valid, true);
+    assert.equal(styleCheck.linkCount, 1);
+    assert.equal(isEligibleForSend(sampleLead), true);
   } finally {
     BrevoEmailProvider.clearTransportHook();
   }
 
-  console.log("PASS: domain-mail Task 1, 2, 3 & 4 checks");
+  console.log("PASS: domain-mail Task 1, 2, 3, 4 & 5 checks");
 }
 
 void runDomainMailTests().catch((err) => {
