@@ -36,6 +36,8 @@ export const RateLimitPresets = {
   PUBLIC_API: { maxRequests: 60, windowSeconds: 60, prefix: "rl:public_api" } satisfies RateLimitConfig,
   EXPORT_API: { maxRequests: 20, windowSeconds: 60, prefix: "rl:export" } satisfies RateLimitConfig,
   ANALYTICS_INGESTION: { maxRequests: 120, windowSeconds: 60, prefix: "rl:analytics" } satisfies RateLimitConfig,
+  MAIL_INBOUND_WEBHOOK: { maxRequests: 60, windowSeconds: 60, prefix: "rl:mail_inbound" } satisfies RateLimitConfig,
+  MAIL_ADMIN_SEND: { maxRequests: 30, windowSeconds: 60, prefix: "rl:mail_admin_send" } satisfies RateLimitConfig,
 };
 
 interface MemoryTokenBucket {

@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { NextRequest } from "next/server";
 import type { DomainMailboxDTO, MailSuppressionDTO } from "../src/types/domain-mail.types";
 import type { BrevoSendEmailPayload as BrevoPayload } from "../src/types/email-verification.types";
+import { createAuthToken } from "../src/lib/security/auth";
+import { middleware } from "../src/middleware";
 import {
   getConfiguredMailDomain,
   validateLocalPart,
@@ -15,6 +18,12 @@ import {
 import { DomainMailRepository } from "../src/lib/db/domain-mail-repository";
 import { BrevoEmailProvider } from "../src/services/email/brevo.provider";
 import { DomainMailService } from "../src/services/mail/domain-mail.service";
+import { POST as inboundWebhookPost } from "../src/app/api/webhooks/mail-inbound/route";
+import { GET as unsubscribeGet, POST as unsubscribePost } from "../src/app/api/mail/unsubscribe/route";
+import { GET as mailboxesGet, POST as mailboxesPost } from "../src/app/api/admin/mail/mailboxes/route";
+import { GET as messagesGet, POST as messagesPost } from "../src/app/api/admin/mail/messages/route";
+import { GET as outboundSyncGet, POST as outboundSyncPost } from "../src/app/api/admin/mail/outbound-sync/route";
+import { POST as brevoWebhookPost } from "../src/app/api/webhooks/brevo/route";
 
 async function runDomainMailTests(): Promise<void> {
   process.env.MAIL_DOMAIN = "orbitflow.space";
@@ -192,11 +201,169 @@ async function runDomainMailTests(): Promise<void> {
     });
     assert.equal(unknownTarget.status, "NOT_FOUND");
     await DomainMailRepository.updateMailbox(adminMbx.id, { isCatchAll: true });
+
+    // Task 4: Middleware RBAC, API Routes, Unsubscribe & Brevo Bounce Sync
+    process.env.BREVO_WEBHOOK_SECRET = "test_brevo_webhook_secret_32_chars";
+    const adminToken = await createAuthToken({
+      id: "usr_admin_mail_01",
+      email: "admin_@orbitflow.space",
+      role: "ADMIN",
+    });
+    const creatorToken = await createAuthToken({
+      id: "usr_creator_mail_01",
+      email: "creator@example.com",
+      role: "CREATOR",
+    });
+
+    const anonAdminReq = new NextRequest("http://localhost:3000/api/admin/mail/mailboxes", { method: "GET" });
+    const anonAdminRes = await middleware(anonAdminReq);
+    assert.equal(anonAdminRes.status, 401);
+
+    const creatorAdminReq = new NextRequest("http://localhost:3000/api/admin/mail/mailboxes", {
+      method: "GET",
+      headers: { Authorization: `Bearer ${creatorToken}` },
+    });
+    const creatorAdminRes = await middleware(creatorAdminReq);
+    assert.equal(creatorAdminRes.status, 403);
+
+    const adminCreateMbxReq = new NextRequest("http://localhost:3000/api/admin/mail/mailboxes", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ localPart: "parcerias", displayName: "Parcerias OrbitFlow" }),
+    });
+    const adminCreateMbxRes = await mailboxesPost(adminCreateMbxReq);
+    assert.equal(adminCreateMbxRes.status, 201);
+
+    const listMbxRes = await mailboxesGet(
+      new NextRequest("http://localhost:3000/api/admin/mail/mailboxes", {
+        method: "GET",
+        headers: { Authorization: `Bearer ${adminToken}` },
+      })
+    );
+    assert.equal(listMbxRes.status, 200);
+
+    // Review Focus #1: Inbound webhook HMAC + size cap
+    const badSigRes = await inboundWebhookPost(
+      new NextRequest("http://localhost:3000/api/webhooks/mail-inbound", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-mail-timestamp": String(Math.floor(Date.now() / 1000)), "x-mail-signature": "invalid" },
+        body: JSON.stringify({ to: "parcerias@orbitflow.space", from: "a@b.com", subject: "Hi", textBody: "Test" }),
+      })
+    );
+    assert.equal(badSigRes.status, 401);
+
+    const nowTs = Math.floor(Date.now() / 1000);
+    const validInboundBody = JSON.stringify({
+      to: "parcerias@orbitflow.space",
+      from: "agencia@parceira.com",
+      fromName: "Agencia Parceira",
+      subject: "Parceria ScrollWorld",
+      textBody: "Queremos testar no Shopify.",
+      rfcMessageId: "<inb-http-01@parceira.com>",
+    });
+    const validSig = signInboundPayload(validInboundBody, nowTs, process.env.MAIL_INBOUND_SECRET!);
+    const okInboundRes = await inboundWebhookPost(
+      new NextRequest("http://localhost:3000/api/webhooks/mail-inbound", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-mail-timestamp": String(nowTs), "x-mail-signature": validSig },
+        body: validInboundBody,
+      })
+    );
+    assert.equal(okInboundRes.status, 201);
+
+    const hugeBody = JSON.stringify({ to: "parcerias@orbitflow.space", from: "a@b.com", subject: "Big", textBody: "x".repeat(530_000) });
+    const hugeSig = signInboundPayload(hugeBody, nowTs, process.env.MAIL_INBOUND_SECRET!);
+    const hugeRes = await inboundWebhookPost(
+      new NextRequest("http://localhost:3000/api/webhooks/mail-inbound", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-mail-timestamp": String(nowTs), "x-mail-signature": hugeSig },
+        body: hugeBody,
+      })
+    );
+    assert.equal(hugeRes.status, 413);
+
+    // Admin messages send + list
+    const adminSendRes = await messagesPost(
+      new NextRequest("http://localhost:3000/api/admin/mail/messages", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          fromAddress: "parcerias@orbitflow.space",
+          toEmail: "agencia@parceira.com",
+          subject: "Re: Parceria ScrollWorld",
+          textBody: "Perfeito, vamos conversar.",
+        }),
+      })
+    );
+    assert.equal(adminSendRes.status, 201);
+    const threadsRes = await messagesGet(
+      new NextRequest("http://localhost:3000/api/admin/mail/messages", {
+        method: "GET",
+        headers: { Authorization: `Bearer ${adminToken}` },
+      })
+    );
+    assert.equal(threadsRes.status, 200);
+
+    // Unsubscribe GET/POST
+    const uToken = createUnsubscribeToken("cancelar@prospect.com");
+    const unsubRes = await unsubscribeGet(
+      new NextRequest(`http://localhost:3000/api/mail/unsubscribe?token=${encodeURIComponent(uToken)}`, { method: "GET" })
+    );
+    assert.equal(unsubRes.status, 200);
+    const unsubPostRes = await unsubscribePost(
+      new NextRequest(`http://localhost:3000/api/mail/unsubscribe?token=${encodeURIComponent(uToken)}`, { method: "POST" })
+    );
+    assert.equal(unsubPostRes.status, 200);
+    assert.equal((await DomainMailRepository.findSuppressionByEmail("cancelar@prospect.com"))?.reason, "OPTED_OUT");
+
+    // Brevo webhook hard_bounce -> MailSuppression
+    const brevoBounceRes = await brevoWebhookPost(
+      new NextRequest("http://localhost:3000/api/webhooks/brevo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-brevo-webhook-secret": process.env.BREVO_WEBHOOK_SECRET! },
+        body: JSON.stringify({ event: "hard_bounce", email: "bounced@prospect.com", "message-id": "<bounce-1@brevo>" }),
+      })
+    );
+    assert.equal(brevoBounceRes.status, 200);
+    assert.equal((await DomainMailRepository.findSuppressionByEmail("bounced@prospect.com"))?.reason, "HARD_BOUNCE");
+
+    // Outbound sync API (x-agent-secret)
+    const unauthSync = await outboundSyncGet(
+      new NextRequest("http://localhost:3000/api/admin/mail/outbound-sync?email=bounced@prospect.com", { method: "GET" })
+    );
+    assert.equal(unauthSync.status, 401);
+
+    const authSyncCheck = await outboundSyncGet(
+      new NextRequest("http://localhost:3000/api/admin/mail/outbound-sync?email=bounced@prospect.com", {
+        method: "GET",
+        headers: { "x-agent-secret": process.env.AGENT_SECRET_KEY! },
+      })
+    );
+    assert.equal(authSyncCheck.status, 200);
+    const syncJson = (await authSyncCheck.json()) as { data: { allowed: boolean; reason: string } };
+    assert.equal(syncJson.data.allowed, false);
+    assert.equal(syncJson.data.reason, "SUPPRESSED");
+
+    const syncRecordRes = await outboundSyncPost(
+      new NextRequest("http://localhost:3000/api/admin/mail/outbound-sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-agent-secret": process.env.AGENT_SECRET_KEY! },
+        body: JSON.stringify({
+          fromAddress: "commercial@orbitflow.space",
+          toEmail: "novo@lead.com",
+          toName: "Novo Lead",
+          subject: "novo lead product showcase",
+          textBody: "Take a look at https://orbitflow.space and picture your product like that.",
+          providerMessageId: "<agent-sync-1@brevo>",
+        }),
+      })
+    );
+    assert.equal(syncRecordRes.status, 201);
   } finally {
     BrevoEmailProvider.clearTransportHook();
   }
 
-  console.log("PASS: domain-mail Task 1, 2 & 3 checks");
+  console.log("PASS: domain-mail Task 1, 2, 3 & 4 checks");
 }
 
 void runDomainMailTests().catch((err) => {

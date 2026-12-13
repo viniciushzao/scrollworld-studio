@@ -12,7 +12,9 @@ import { z } from "zod";
 import { EmailVerificationService } from "@/services/email/verification.service";
 import { BrevoWebhookPayload } from "@/types/email-verification.types";
 import { WebhookRepository } from "@/lib/db/webhook-repository";
+import { DomainMailRepository } from "@/lib/db/domain-mail-repository";
 import { createSafeErrorResponse, redactSensitiveErrorText } from "@/lib/security/error-sanitizer";
+import type { MailSuppressionReason } from "@/types/domain-mail.types";
 
 const BrevoWebhookEventSchema = z
   .object({
@@ -172,6 +174,21 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       let result: { status: string; suppressed: boolean };
       try {
         result = await EmailVerificationService.processBrevoWebhook(payload);
+        const evtLower = payload.event.toLowerCase();
+        const suppressionMap: Record<string, MailSuppressionReason> = {
+          hard_bounce: "HARD_BOUNCE",
+          invalid_email: "INVALID_EMAIL",
+          spam: "SPAM_COMPLAINT",
+          complaint: "SPAM_COMPLAINT",
+        };
+        const mappedReason = suppressionMap[evtLower];
+        if (mappedReason) {
+          await DomainMailRepository.upsertSuppression({
+            email: payload.email,
+            reason: mappedReason,
+            source: `brevo_webhook:${evtLower}`,
+          });
+        }
       } catch (processErr: unknown) {
         if (eventUniqueId) {
           const safeErr = redactSensitiveErrorText(

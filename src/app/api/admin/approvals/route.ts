@@ -11,6 +11,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { CommercialRepository } from "@/lib/db/commercial-repository";
 import { authenticateUserFromRequest } from "@/lib/security/auth";
 import { smtpMailer } from "@/services/email/smtp-mailer";
+import { DomainMailService } from "@/services/mail/domain-mail.service";
+import { DomainMailRepository } from "@/lib/db/domain-mail-repository";
+import { getConfiguredMailDomain } from "@/services/mail/mail-security.service";
 
 export const dynamic = "force-dynamic";
 
@@ -158,8 +161,12 @@ async function handleApprovalUpdate(request: NextRequest) {
 
     let emailResult: any = null;
 
-    // Disparar envio de e-mail se aprovado e ação for EMAIL_DISPATCH
-    if (status === "APPROVED" && existingApproval.actionType === "EMAIL_DISPATCH") {
+    // Disparar envio de e-mail se aprovado e ação for EMAIL_DISPATCH ou OUTBOUND_PROPOSAL
+    const isEmailApproval =
+      existingApproval.actionType === "EMAIL_DISPATCH" ||
+      existingApproval.actionType === "OUTBOUND_PROPOSAL";
+
+    if (status === "APPROVED" && isEmailApproval) {
       let payload = existingApproval.payloadJson || {};
       if (typeof payload === "string") {
         try {
@@ -169,18 +176,37 @@ async function handleApprovalUpdate(request: NextRequest) {
         }
       }
 
-      const to = payload.to || payload.recipient || payload.email;
-      const subject = payload.subject || existingApproval.title;
+      const to = payload.to || payload.recipient || payload.email || payload.emailContato;
+      const subject = payload.subject || payload.assuntoProposta || existingApproval.title;
       const html = payload.html || payload.bodyHtml;
-      const text = payload.text || payload.bodyText || payload.body;
+      const text = payload.text || payload.bodyText || payload.body || payload.corpoProposta;
 
       if (to && subject) {
-        emailResult = await smtpMailer.sendMail({
-          to,
-          subject,
-          html,
-          text,
-        });
+        const useBrevoDomainMail =
+          (process.env.NODE_ENV === "production" ||
+            process.env.MAIL_FORCE_BREVO_APPROVALS === "true") &&
+          Boolean(process.env.BREVO_API_KEY && !process.env.BREVO_API_KEY.startsWith("xkeysib-..."));
+
+        if (useBrevoDomainMail) {
+          await DomainMailRepository.ensureDefaultMailboxes();
+          const defaultFrom =
+            process.env.OUTBOUND_FROM_EMAIL || `commercial@${getConfiguredMailDomain()}`;
+          emailResult = await DomainMailService.sendEmail({
+            fromAddress: defaultFrom,
+            toEmail: String(to),
+            subject: String(subject),
+            textBody: String(text || subject),
+            htmlBody: typeof html === "string" ? html : undefined,
+            source: "OUTBOUND_AGENT",
+          });
+        } else {
+          emailResult = await smtpMailer.sendMail({
+            to,
+            subject,
+            html,
+            text,
+          });
+        }
       } else {
         emailResult = {
           success: false,

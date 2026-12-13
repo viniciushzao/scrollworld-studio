@@ -38,6 +38,7 @@ const PROTECTED_ROUTES: RouteProtection[] = [
   { path: "/api/admin/approvals", isApi: true, minRole: "ADMIN" },
   { path: "/api/admin/bot-defense", isApi: true, minRole: "ADMIN" },
   { path: "/api/admin/growth", isApi: true, minRole: "ADMIN" },
+  { path: "/api/admin/mail", isApi: true, minRole: "ADMIN" },
 
   // Creator & Authenticated routes
   { path: "/studio", isApi: false, minRole: "CREATOR" },
@@ -58,11 +59,13 @@ const PUBLIC_API_EXEMPTIONS = [
   "/api/health",
   "/api/auth",
   "/api/webhooks",
+  "/api/mail/unsubscribe",
   "/api/internal/email-health",
   "/api/internal/bot-incident",
   "/api/cron/retention",
   "/api/admin/agent-sync",
   "/api/admin/growth/sync",
+  "/api/admin/mail/outbound-sync",
   "/api/security/bot-beacon",
 ];
 
