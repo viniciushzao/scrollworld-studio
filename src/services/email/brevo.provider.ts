@@ -114,10 +114,11 @@ export class BrevoEmailProvider {
 
     // 3. Real HTTP POST to Brevo v3 `/smtp/email`
     try {
+      const effectiveSender = payload.sender ?? sender;
       const requestBody = {
         sender: {
-          name: sender.name,
-          email: sender.email,
+          name: effectiveSender.name,
+          email: effectiveSender.email,
         },
         to: [
           {
@@ -125,6 +126,7 @@ export class BrevoEmailProvider {
             name: payload.toName || payload.toEmail.split("@")[0],
           },
         ],
+        ...(payload.replyTo ? { replyTo: { email: payload.replyTo } } : {}),
         subject: payload.subject,
         htmlContent: payload.htmlContent,
         ...(payload.textContent ? { textContent: payload.textContent } : {}),
