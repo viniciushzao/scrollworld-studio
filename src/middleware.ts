@@ -10,6 +10,7 @@ import {
   SESSION_COOKIES,
 } from "@/lib/security/auth";
 import { enforceVerifiedEmailGuard } from "@/lib/security/require-verified-email.middleware";
+import { isMailHubOwner } from "@/lib/security/require-mail-hub-owner";
 import { buildPublicUrl } from "@/lib/security/public-url";
 import { evaluateBotDefenseMiddleware } from "@/lib/security/bot-defense/middleware-guard";
 
@@ -60,6 +61,7 @@ const PUBLIC_API_EXEMPTIONS = [
   "/api/auth",
   "/api/webhooks",
   "/api/mail/unsubscribe",
+  "/api/mail/signature",
   "/api/internal/email-health",
   "/api/internal/bot-incident",
   "/api/cron/retention",
@@ -160,12 +162,14 @@ export async function middleware(
   }
 
   // 1.5 Lightweight Behavioral Bot Defense ($0 Local System-One)
-  const botBlocked = await evaluateBotDefenseMiddleware(
-    request,
-    event?.waitUntil ? (p) => event.waitUntil?.(p) : undefined
-  );
-  if (botBlocked) {
-    return botBlocked;
+  if (pathname !== "/api/mail/signature") {
+    const botBlocked = await evaluateBotDefenseMiddleware(
+      request,
+      event?.waitUntil ? (p) => event.waitUntil?.(p) : undefined
+    );
+    if (botBlocked) {
+      return botBlocked;
+    }
   }
 
   // 2. Extract and cryptographically verify session or bearer token
@@ -275,6 +279,28 @@ export async function middleware(
       }
 
       // Non-admin visiting /admin -> redirect to /studio
+      return NextResponse.redirect(buildPublicUrl("/studio", request));
+    }
+
+    // 4.4 Exclusive Mail Hub Owner Guard (`vihsp14@gmail.com`)
+    const isRestrictedMailHub =
+      pathname === "/admin/mail/hub" ||
+      pathname.startsWith("/admin/mail/hub/") ||
+      (pathname.startsWith("/api/admin/mail/") &&
+        !pathname.startsWith("/api/admin/mail/outbound-sync"));
+
+    if (isRestrictedMailHub && !isMailHubOwner(authUser)) {
+      if (routeRule.isApi) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: "Forbidden",
+            code: "MAIL_HUB_OWNER_REQUIRED",
+            message: "Acesso exclusivo ao proprietário autorizado do Mail Hub.",
+          },
+          { status: 403 }
+        );
+      }
       return NextResponse.redirect(buildPublicUrl("/studio", request));
     }
   }

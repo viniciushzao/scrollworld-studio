@@ -30,6 +30,8 @@ import { GET as mailboxesGet, POST as mailboxesPost } from "../src/app/api/admin
 import { GET as messagesGet, POST as messagesPost } from "../src/app/api/admin/mail/messages/route";
 import { GET as outboundSyncGet, POST as outboundSyncPost } from "../src/app/api/admin/mail/outbound-sync/route";
 import { POST as brevoWebhookPost } from "../src/app/api/webhooks/brevo/route";
+import { GET as mailSignatureGet } from "../src/app/api/mail/signature/route";
+import { isMailHubOwner, requireMailHubOwner } from "../src/lib/security/require-mail-hub-owner";
 import { validateColdEmailStyle } from "../local-agent-server/src/email-style-validator";
 import { isEligibleForSend, type OutboundLead } from "../local-agent-server/outbound-sender";
 
@@ -269,6 +271,68 @@ async function runDomainMailTests(): Promise<void> {
     });
     const creatorAdminRes = await middleware(creatorAdminReq);
     assert.equal(creatorAdminRes.status, 403);
+
+    // Mail Hub Task 2: Exclusive owner guard (`vihsp14@gmail.com`) & PNG Signature
+    const ownerToken = await createAuthToken({
+      id: "usr_owner_mail_01",
+      email: "vihsp14@gmail.com",
+      role: "ADMIN",
+    });
+
+    assert.equal(isMailHubOwner({ role: "ADMIN", email: "admin_@orbitflow.space" }), false);
+    assert.equal(isMailHubOwner({ role: "ADMIN", email: "vihsp14@gmail.com" }), true);
+
+    const otherAdminMiddlewareApi = await middleware(
+      new NextRequest("http://localhost:3000/api/admin/mail/mailboxes", {
+        method: "GET",
+        headers: { Authorization: `Bearer ${adminToken}` },
+      })
+    );
+    assert.equal(otherAdminMiddlewareApi.status, 403);
+
+    const otherAdminMiddlewarePage = await middleware(
+      new NextRequest("http://localhost:3000/admin/mail/hub", {
+        method: "GET",
+        headers: { Authorization: `Bearer ${adminToken}` },
+      })
+    );
+    assert.equal(otherAdminMiddlewarePage.status, 307);
+
+    const ownerMiddlewareApi = await middleware(
+      new NextRequest("http://localhost:3000/api/admin/mail/mailboxes", {
+        method: "GET",
+        headers: { Authorization: `Bearer ${ownerToken}` },
+      })
+    );
+    assert.equal(ownerMiddlewareApi.status, 200);
+
+    const ownerGuardDenied = await requireMailHubOwner(
+      new NextRequest("http://localhost:3000/api/admin/mail/mailboxes", {
+        method: "GET",
+        headers: { Authorization: `Bearer ${adminToken}` },
+      })
+    );
+    assert.equal(ownerGuardDenied?.status, 403);
+
+    const ownerGuardAllowed = await requireMailHubOwner(
+      new NextRequest("http://localhost:3000/api/admin/mail/mailboxes", {
+        method: "GET",
+        headers: { Authorization: `Bearer ${ownerToken}` },
+      })
+    );
+    assert.equal(ownerGuardAllowed, null);
+
+    // Signature PNG endpoint anti-abuse + valid PNG output
+    const badSigImg = await mailSignatureGet(
+      new NextRequest("http://localhost:3000/api/mail/signature?email=evil@attacker.com", { method: "GET" })
+    );
+    assert.equal(badSigImg.status, 400);
+
+    const validSigImg = await mailSignatureGet(
+      new NextRequest("http://localhost:3000/api/mail/signature?email=commercial@orbitflow.space", { method: "GET" })
+    );
+    assert.equal(validSigImg.status, 200);
+    assert.equal(validSigImg.headers.get("content-type")?.startsWith("image/png"), true);
 
     const adminCreateMbxReq = new NextRequest("http://localhost:3000/api/admin/mail/mailboxes", {
       method: "POST",
