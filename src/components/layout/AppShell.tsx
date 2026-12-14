@@ -2,8 +2,9 @@
 
 import React from "react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { Menu, LayoutDashboard, Shield, CreditCard, UserPlus } from "lucide-react";
+import { Menu, LayoutDashboard, Shield, CreditCard, UserPlus, Mail } from "lucide-react";
 import { I18nProvider, useTranslation } from "@/lib/i18n/context";
 import { OrbitFlowIcon, OrbitFlowLogo } from "@/components/brand/OrbitFlowLogo";
 import { LanguageSwitcher } from "./LanguageSwitcher";
@@ -13,7 +14,7 @@ import { LegalModalProvider, LegalHyperlink } from "@/components/legal/LegalModa
 import { ConsentBanner } from "@/components/privacy/ConsentBanner";
 import { HumanBehaviorBeacon } from "@/components/analytics/HumanBehaviorBeacon";
 
-function MobileNav({ isAdmin }: { isAdmin: boolean }) {
+function MobileNav({ isAdmin, isMailOwner }: { isAdmin: boolean; isMailOwner: boolean }) {
   const { dict } = useTranslation();
   const user = useSessionUser();
 
@@ -97,6 +98,20 @@ function MobileNav({ isAdmin }: { isAdmin: boolean }) {
               </DropdownMenu.Item>
             )}
 
+            {isMailOwner && (
+              <DropdownMenu.Item asChild>
+                <Link
+                  href="/admin/mail/hub"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-[#0077b6] dark:text-[#00f3ff] hover:bg-[#00f3ff]/10 transition-colors cursor-pointer font-semibold"
+                >
+                  <Mail className="h-3.5 w-3.5" />
+                  <span>Mail Hub</span>
+                </Link>
+              </DropdownMenu.Item>
+            )}
+
             {!user && (
               <DropdownMenu.Item asChild>
                 <Link
@@ -119,6 +134,8 @@ function Header() {
   const { dict } = useTranslation();
   const user = useSessionUser();
   const isAdmin = user?.role === "ADMIN";
+  const isMailOwner =
+    user?.role === "ADMIN" && user?.email?.trim().toLowerCase() === "vihsp14@gmail.com";
 
   return (
     <header className="sticky top-0 z-50 w-full border-b border-black/[0.06] dark:border-white/[0.08] bg-white/90 dark:bg-black/85 backdrop-blur-2xl transition-all duration-300">
@@ -146,6 +163,17 @@ function Header() {
               className="inline-flex h-7 items-center px-2.5 2xl:px-3.5 rounded-full text-[#0077b6] dark:text-[#00f3ff] hover:bg-[#00f3ff]/10 transition-all font-semibold whitespace-nowrap shrink-0"
             >
               {dict.nav.admin}
+            </Link>
+          )}
+          {isMailOwner && (
+            <Link
+              href="/admin/mail/hub"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex h-7 items-center gap-1 px-2.5 2xl:px-3.5 rounded-full text-[#0077b6] dark:text-[#00f3ff] hover:bg-[#00f3ff]/10 transition-all font-semibold whitespace-nowrap shrink-0"
+            >
+              <Mail className="h-3 w-3" />
+              <span>Mail</span>
             </Link>
           )}
           <Link
@@ -182,7 +210,7 @@ function Header() {
             <span>{dict.nav.launchStudio}</span>
           </Link>
 
-          <MobileNav isAdmin={isAdmin} />
+          <MobileNav isAdmin={isAdmin} isMailOwner={isMailOwner} />
         </div>
       </div>
     </header>
@@ -228,6 +256,29 @@ function Footer() {
   );
 }
 
+function AppShellLayout({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  const isMailHub = pathname?.startsWith("/admin/mail/hub");
+
+  if (isMailHub) {
+    return (
+      <div className="h-screen w-screen overflow-hidden bg-background text-foreground antialiased flex flex-col font-sans">
+        <main className="flex-1 flex flex-col min-h-0 overflow-hidden">{children}</main>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-background text-foreground antialiased flex flex-col font-sans">
+      <Header />
+      <main className="flex-1 flex flex-col">{children}</main>
+      <Footer />
+      <ConsentBanner />
+      <HumanBehaviorBeacon />
+    </div>
+  );
+}
+
 export function AppShell({
   children,
   initialLocale = "en",
@@ -238,13 +289,7 @@ export function AppShell({
   return (
     <I18nProvider initialLocale={initialLocale}>
       <LegalModalProvider>
-        <div className="min-h-screen bg-background text-foreground antialiased flex flex-col font-sans">
-          <Header />
-          <main className="flex-1 flex flex-col">{children}</main>
-          <Footer />
-          <ConsentBanner />
-          <HumanBehaviorBeacon />
-        </div>
+        <AppShellLayout>{children}</AppShellLayout>
       </LegalModalProvider>
     </I18nProvider>
   );

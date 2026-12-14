@@ -10,11 +10,16 @@ import type {
 import { MailInboxView } from "@/components/admin/mail/MailInboxView";
 import { MailboxManagerView } from "@/components/admin/mail/MailboxManagerView";
 import { OutreachMailStatusView } from "@/components/admin/mail/OutreachMailStatusView";
-import { ArrowLeft, Inbox, AtSign, Bot, RefreshCw, Mail } from "lucide-react";
+import { useSessionUser } from "@/components/layout/UserNav";
+import { ArrowLeft, Inbox, AtSign, Bot, RefreshCw, Mail, ExternalLink } from "lucide-react";
 
 type MailTab = "inbox" | "mailboxes" | "outreach";
 
 export default function AdminMailPage() {
+  const sessionUser = useSessionUser();
+  const isMailHubOwner =
+    sessionUser?.role === "ADMIN" &&
+    sessionUser?.email?.trim().toLowerCase() === "vihsp14@gmail.com";
   const [activeTab, setActiveTab] = useState<MailTab>("inbox");
   const [domain, setDomain] = useState("orbitflow.space");
   const [mailboxes, setMailboxes] = useState<DomainMailboxDTO[]>([]);
@@ -73,6 +78,18 @@ export default function AdminMailPage() {
         </div>
 
         <div className="flex items-center gap-2.5">
+          {isMailHubOwner && (
+            <Link
+              href="/admin/mail/hub"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="apple-button-primary h-9 px-3.5 text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <Mail className="w-3.5 h-3.5" />
+              <span>Abrir Mail Hub (Gmail)</span>
+              <ExternalLink className="w-3 h-3" />
+            </Link>
+          )}
           <Link
             href="/admin"
             className="apple-button-secondary h-9 px-3.5 text-xs font-medium inline-flex items-center gap-1.5"

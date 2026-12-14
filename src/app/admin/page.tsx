@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { useTranslation } from "@/lib/i18n/context";
+import { useSessionUser } from "@/components/layout/UserNav";
 import { FunnelMetricsReport } from "@/lib/analytics/types";
 import { FunnelAnalyticsPanel } from "@/components/admin/FunnelAnalyticsPanel";
 import { SystemHealthPanel, SystemHealthData } from "@/components/admin/SystemHealthPanel";
@@ -18,10 +19,15 @@ import {
   Bot,
   Rocket,
   Mail,
+  ExternalLink,
 } from "lucide-react";
 
 export default function AdminPage() {
   const { dict } = useTranslation();
+  const sessionUser = useSessionUser();
+  const isMailHubOwner =
+    sessionUser?.role === "ADMIN" &&
+    sessionUser?.email?.trim().toLowerCase() === "vihsp14@gmail.com";
   const [funnelData, setFunnelData] = useState<FunnelMetricsReport | null>(null);
   const [healthData, setHealthData] = useState<SystemHealthData | null>(null);
   const [botDefenseData, setBotDefenseData] = useState<BotDefenseTelemetryReport | null>(null);
@@ -87,13 +93,27 @@ export default function AdminPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <Link
-            href="/admin/mail"
-            className="apple-button-secondary h-9 px-3.5 text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap border border-[#0071e3]/40 dark:border-[#00f3ff]/30 text-[#0077b6] dark:text-[#00f3ff] hover:bg-[#0071e3]/10 dark:hover:bg-[#00f3ff]/10 transition-all"
-          >
-            <Mail className="w-3.5 h-3.5" />
-            <span>Email & Prospecção</span>
-          </Link>
+          {isMailHubOwner && (
+            <>
+              <Link
+                href="/admin/mail/hub"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="apple-button-primary h-9 px-3.5 text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+              >
+                <Mail className="w-3.5 h-3.5" />
+                <span>Abrir Mail Hub (Gmail)</span>
+                <ExternalLink className="w-3 h-3" />
+              </Link>
+              <Link
+                href="/admin/mail"
+                className="apple-button-secondary h-9 px-3.5 text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap border border-[#0071e3]/40 dark:border-[#00f3ff]/30 text-[#0077b6] dark:text-[#00f3ff] hover:bg-[#0071e3]/10 dark:hover:bg-[#00f3ff]/10 transition-all"
+              >
+                <Mail className="w-3.5 h-3.5" />
+                <span>Email & Prospecção</span>
+              </Link>
+            </>
+          )}
 
           <Link
             href="/admin/comercial"
