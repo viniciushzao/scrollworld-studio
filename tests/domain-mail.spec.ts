@@ -27,8 +27,13 @@ import { BrevoEmailProvider } from "../src/services/email/brevo.provider";
 import { DomainMailService } from "../src/services/mail/domain-mail.service";
 import { POST as inboundWebhookPost } from "../src/app/api/webhooks/mail-inbound/route";
 import { GET as unsubscribeGet, POST as unsubscribePost } from "../src/app/api/mail/unsubscribe/route";
-import { GET as mailboxesGet, POST as mailboxesPost } from "../src/app/api/admin/mail/mailboxes/route";
+import { GET as mailboxesGet, POST as mailboxesPost, DELETE as mailboxesDelete } from "../src/app/api/admin/mail/mailboxes/route";
 import { GET as messagesGet, POST as messagesPost } from "../src/app/api/admin/mail/messages/route";
+import { PATCH as threadPatch, DELETE as threadDelete } from "../src/app/api/admin/mail/threads/[id]/route";
+import { POST as threadsBulkPost } from "../src/app/api/admin/mail/threads/bulk/route";
+import { GET as draftsGet, POST as draftsPost, DELETE as draftsDelete } from "../src/app/api/admin/mail/drafts/route";
+import { POST as draftSendPost } from "../src/app/api/admin/mail/drafts/[id]/send/route";
+import { GET as labelsGet, POST as labelsPost, DELETE as labelsDelete } from "../src/app/api/admin/mail/labels/route";
 import { GET as outboundSyncGet, POST as outboundSyncPost } from "../src/app/api/admin/mail/outbound-sync/route";
 import { POST as brevoWebhookPost } from "../src/app/api/webhooks/brevo/route";
 import { GET as mailSignatureGet } from "../src/app/api/mail/signature/route";
@@ -335,9 +340,19 @@ async function runDomainMailTests(): Promise<void> {
     assert.equal(validSigImg.status, 200);
     assert.equal(validSigImg.headers.get("content-type")?.startsWith("image/png"), true);
 
+    // Direct API guard rejects non-owner admin (`admin_@orbitflow.space`) with 403
+    const deniedDirectMbx = await mailboxesPost(
+      new NextRequest("http://localhost:3000/api/admin/mail/mailboxes", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ localPart: "bloqueado", displayName: "Blocked" }),
+      })
+    );
+    assert.equal(deniedDirectMbx.status, 403);
+
     const adminCreateMbxReq = new NextRequest("http://localhost:3000/api/admin/mail/mailboxes", {
       method: "POST",
-      headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+      headers: { Authorization: `Bearer ${ownerToken}`, "Content-Type": "application/json" },
       body: JSON.stringify({ localPart: "parcerias", displayName: "Parcerias OrbitFlow" }),
     });
     const adminCreateMbxRes = await mailboxesPost(adminCreateMbxReq);
@@ -346,7 +361,7 @@ async function runDomainMailTests(): Promise<void> {
     const listMbxRes = await mailboxesGet(
       new NextRequest("http://localhost:3000/api/admin/mail/mailboxes", {
         method: "GET",
-        headers: { Authorization: `Bearer ${adminToken}` },
+        headers: { Authorization: `Bearer ${ownerToken}` },
       })
     );
     assert.equal(listMbxRes.status, 200);
@@ -395,7 +410,7 @@ async function runDomainMailTests(): Promise<void> {
     const adminSendRes = await messagesPost(
       new NextRequest("http://localhost:3000/api/admin/mail/messages", {
         method: "POST",
-        headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+        headers: { Authorization: `Bearer ${ownerToken}`, "Content-Type": "application/json" },
         body: JSON.stringify({
           fromAddress: "parcerias@orbitflow.space",
           toEmail: "agencia@parceira.com",
@@ -408,7 +423,7 @@ async function runDomainMailTests(): Promise<void> {
     const threadsRes = await messagesGet(
       new NextRequest("http://localhost:3000/api/admin/mail/messages", {
         method: "GET",
-        headers: { Authorization: `Bearer ${adminToken}` },
+        headers: { Authorization: `Bearer ${ownerToken}` },
       })
     );
     assert.equal(threadsRes.status, 200);
@@ -679,11 +694,169 @@ async function runDomainMailTests(): Promise<void> {
     const secondDraftSend = await DomainMailService.sendDraft(draftToDispatch.id);
     assert.equal(secondDraftSend.success, false);
     assert.equal(secondDraftSend.draftNotFound, true);
+
+    // Mail Hub Task 5: HTTP Routes for Labels, Drafts, Threads PATCH/DELETE, Bulk & Mailboxes counts
+    const lblCreateRes = await labelsPost(
+      new NextRequest("http://localhost:3000/api/admin/mail/labels", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${ownerToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "Prioridade", color: "#ff9f0a" }),
+      })
+    );
+    assert.equal(lblCreateRes.status, 201);
+    const lblJson = (await lblCreateRes.json()) as { data: { id: string } };
+    assert.equal(
+      (
+        await labelsGet(
+          new NextRequest("http://localhost:3000/api/admin/mail/labels", {
+            method: "GET",
+            headers: { Authorization: `Bearer ${ownerToken}` },
+          })
+        )
+      ).status,
+      200
+    );
+
+    const httpDraftRes = await draftsPost(
+      new NextRequest("http://localhost:3000/api/admin/mail/drafts", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${ownerToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mailboxId: commercialMbx.id,
+          toEmail: "cliente@loja.com",
+          ccEmails: ["socio@loja.com"],
+          subject: "Rascunho HTTP",
+          textBody: "Mensagem HTTP",
+        }),
+      })
+    );
+    assert.equal(httpDraftRes.status, 201);
+    const httpDraftJson = (await httpDraftRes.json()) as { data: { id: string } };
+    assert.equal(
+      (
+        await draftsGet(
+          new NextRequest(`http://localhost:3000/api/admin/mail/drafts?mailboxId=${commercialMbx.id}`, {
+            method: "GET",
+            headers: { Authorization: `Bearer ${ownerToken}` },
+          })
+        )
+      ).status,
+      200
+    );
+
+    const httpDraftSendRes = await draftSendPost(
+      new NextRequest(`http://localhost:3000/api/admin/mail/drafts/${httpDraftJson.data.id}/send`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${ownerToken}` },
+      }),
+      { params: Promise.resolve({ id: httpDraftJson.data.id }) }
+    );
+    assert.equal(httpDraftSendRes.status, 201);
+    const httpDraftSendJson = (await httpDraftSendRes.json()) as { data: { threadId: string } };
+
+    // Double send returns 404
+    const httpDraftDoubleSend = await draftSendPost(
+      new NextRequest(`http://localhost:3000/api/admin/mail/drafts/${httpDraftJson.data.id}/send`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${ownerToken}` },
+      }),
+      { params: Promise.resolve({ id: httpDraftJson.data.id }) }
+    );
+    assert.equal(httpDraftDoubleSend.status, 404);
+
+    // Patch thread label & Trash guard (409 before TRASH, 200 after TRASH)
+    const tid = httpDraftSendJson.data.threadId;
+    const patchRes = await threadPatch(
+      new NextRequest(`http://localhost:3000/api/admin/mail/threads/${tid}`, {
+        method: "PATCH",
+        headers: { Authorization: `Bearer ${ownerToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ isStarred: true, labelIds: [lblJson.data.id] }),
+      }),
+      { params: Promise.resolve({ id: tid }) }
+    );
+    assert.equal(patchRes.status, 200);
+
+    const prematureDel = await threadDelete(
+      new NextRequest(`http://localhost:3000/api/admin/mail/threads/${tid}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${ownerToken}` },
+      }),
+      { params: Promise.resolve({ id: tid }) }
+    );
+    assert.equal(prematureDel.status, 409);
+
+    const bulkTrash = await threadsBulkPost(
+      new NextRequest("http://localhost:3000/api/admin/mail/threads/bulk", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${ownerToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "MOVE_TO_TRASH", threadIds: [tid] }),
+      })
+    );
+    assert.equal(bulkTrash.status, 200);
+
+    const permDel = await threadDelete(
+      new NextRequest(`http://localhost:3000/api/admin/mail/threads/${tid}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${ownerToken}` },
+      }),
+      { params: Promise.resolve({ id: tid }) }
+    );
+    assert.equal(permDel.status, 200);
+
+    // Mailboxes counts + delete non-last mailbox + delete draft/label
+    const mbxWithCounts = await mailboxesGet(
+      new NextRequest("http://localhost:3000/api/admin/mail/mailboxes", {
+        method: "GET",
+        headers: { Authorization: `Bearer ${ownerToken}` },
+      })
+    );
+    assert.equal(mbxWithCounts.status, 200);
+    const mbxJson = (await mbxWithCounts.json()) as { counts?: unknown[] };
+    assert.equal(Array.isArray(mbxJson.counts), true);
+
+    assert.equal(
+      (
+        await mailboxesDelete(
+          new NextRequest(`http://localhost:3000/api/admin/mail/mailboxes?id=${sendOnlyMbx.id}`, {
+            method: "DELETE",
+            headers: { Authorization: `Bearer ${ownerToken}` },
+          })
+        )
+      ).status,
+      200
+    );
+    assert.equal(
+      (
+        await labelsDelete(
+          new NextRequest(`http://localhost:3000/api/admin/mail/labels?id=${lblJson.data.id}`, {
+            method: "DELETE",
+            headers: { Authorization: `Bearer ${ownerToken}` },
+          })
+        )
+      ).status,
+      200
+    );
+
+    const tempDraft = await DomainMailHubRepository.saveDraft({
+      mailboxId: commercialMbx.id,
+      subject: "Descartar",
+    });
+    assert.equal(
+      (
+        await draftsDelete(
+          new NextRequest(`http://localhost:3000/api/admin/mail/drafts?id=${tempDraft.id}`, {
+            method: "DELETE",
+            headers: { Authorization: `Bearer ${ownerToken}` },
+          })
+        )
+      ).status,
+      200
+    );
   } finally {
     BrevoEmailProvider.clearTransportHook();
   }
 
-  console.log("PASS: domain-mail Hub Task 4 checks");
+  console.log("PASS: domain-mail Hub Task 5 checks");
 }
 
 void runDomainMailTests().catch((err) => {

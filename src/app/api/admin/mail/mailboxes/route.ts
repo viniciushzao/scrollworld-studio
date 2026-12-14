@@ -1,13 +1,15 @@
 /**
- * GET / POST / PATCH /api/admin/mail/mailboxes
+ * GET / POST / PATCH / DELETE /api/admin/mail/mailboxes
  *
- * Strictly restricted to ADMIN role. Manages `@orbitflow.space` mailboxes.
+ * Strictly restricted to MAIL_HUB_OWNER_EMAIL (`vihsp14@gmail.com`).
+ * Manages `@orbitflow.space` mailboxes and individual send/receive controls.
  */
 
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { requireAdminRequest } from "@/lib/security/require-admin";
+import { requireMailHubOwner } from "@/lib/security/require-mail-hub-owner";
 import { DomainMailRepository } from "@/lib/db/domain-mail-repository";
+import { DomainMailHubRepository } from "@/lib/db/domain-mail-hub.repository";
 import { getConfiguredMailDomain, validateLocalPart } from "@/services/mail/mail-security.service";
 
 export const runtime = "nodejs";
@@ -19,28 +21,33 @@ const CreateMailboxSchema = z.object({
   localPart: z.string().min(1).max(64),
   displayName: z.string().min(1).max(120),
   isCatchAll: z.boolean().optional(),
+  canSend: z.boolean().optional(),
+  canReceive: z.boolean().optional(),
 });
 
 const PatchMailboxSchema = z.object({
   id: z.string().min(1).max(120),
   isActive: z.boolean().optional(),
   isCatchAll: z.boolean().optional(),
+  canSend: z.boolean().optional(),
+  canReceive: z.boolean().optional(),
   displayName: z.string().min(1).max(120).optional(),
 });
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
-  const denied = await requireAdminRequest(request);
+  const denied = await requireMailHubOwner(request);
   if (denied) return denied;
 
   const mailboxes = await DomainMailRepository.ensureDefaultMailboxes();
+  const counts = await DomainMailHubRepository.getMailboxCounts();
   return NextResponse.json(
-    { success: true, domain: getConfiguredMailDomain(), data: mailboxes },
+    { success: true, domain: getConfiguredMailDomain(), data: mailboxes, counts },
     { headers: NO_STORE_HEADERS }
   );
 }
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
-  const denied = await requireAdminRequest(request);
+  const denied = await requireMailHubOwner(request);
   if (denied) return denied;
 
   let rawBody: unknown;
@@ -79,6 +86,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     localPart: localCheck.normalized,
     displayName: parsed.data.displayName,
     isCatchAll: parsed.data.isCatchAll,
+    canSend: parsed.data.canSend,
+    canReceive: parsed.data.canReceive,
   });
 
   return NextResponse.json(
@@ -88,7 +97,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 }
 
 export async function PATCH(request: NextRequest): Promise<NextResponse> {
-  const denied = await requireAdminRequest(request);
+  const denied = await requireMailHubOwner(request);
   if (denied) return denied;
 
   let rawBody: unknown;
@@ -106,14 +115,36 @@ export async function PATCH(request: NextRequest): Promise<NextResponse> {
   const updated = await DomainMailRepository.updateMailbox(parsed.data.id, {
     isActive: parsed.data.isActive,
     isCatchAll: parsed.data.isCatchAll,
+    canSend: parsed.data.canSend,
+    canReceive: parsed.data.canReceive,
     displayName: parsed.data.displayName,
   });
   if (!updated) {
     return NextResponse.json({ success: false, error: "Caixa não encontrada." }, { status: 404 });
   }
 
-  return NextResponse.json(
-    { success: true, data: updated },
-    { headers: NO_STORE_HEADERS }
-  );
+  return NextResponse.json({ success: true, data: updated }, { headers: NO_STORE_HEADERS });
+}
+
+export async function DELETE(request: NextRequest): Promise<NextResponse> {
+  const denied = await requireMailHubOwner(request);
+  if (denied) return denied;
+
+  const id = new URL(request.url).searchParams.get("id");
+  if (!id) {
+    return NextResponse.json({ success: false, error: "Parâmetro 'id' é obrigatório." }, { status: 400 });
+  }
+
+  const res = await DomainMailHubRepository.deleteMailbox(id);
+  if (!res.deleted) {
+    if (res.reason === "LAST_ACTIVE_MAILBOX") {
+      return NextResponse.json(
+        { success: false, code: "LAST_ACTIVE_MAILBOX", error: "Mantenha pelo menos uma caixa ativa." },
+        { status: 409 }
+      );
+    }
+    return NextResponse.json({ success: false, error: "Caixa não encontrada." }, { status: 404 });
+  }
+
+  return NextResponse.json({ success: true, deleted: true }, { headers: NO_STORE_HEADERS });
 }

@@ -1,37 +1,43 @@
 /**
  * GET / POST /api/admin/mail/messages
  *
- * Strictly restricted to ADMIN role. Lists inbox/sent threads or dispatches emails via Brevo.
+ * Strictly restricted to MAIL_HUB_OWNER_EMAIL (`vihsp14@gmail.com`).
+ * Lists threads with Gmail semantics (INBOX, STARRED, SENT, TRASH, ALL, search, labels)
+ * or dispatches emails via Brevo with Cc/Bcc and PNG signature support.
  */
 
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { requireAdminRequest } from "@/lib/security/require-admin";
+import { requireMailHubOwner } from "@/lib/security/require-mail-hub-owner";
 import { checkRateLimitAsync, getClientIp, RateLimitPresets } from "@/lib/security/rate-limit";
 import { DomainMailRepository } from "@/lib/db/domain-mail-repository";
+import { DomainMailHubRepository } from "@/lib/db/domain-mail-hub.repository";
 import { DomainMailService } from "@/services/mail/domain-mail.service";
-import { MailFolder, MailThreadSource } from "@/types/domain-mail.types";
+import { MailHubView } from "@/types/domain-mail.types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const NO_STORE_HEADERS = { "Cache-Control": "private, no-store" };
 
-const FolderSchema = z.enum(["INBOX", "SENT", "ARCHIVED", "SPAM"]);
-const SourceSchema = z.enum(["MANUAL", "OUTBOUND_AGENT", "INBOUND"]);
+const ViewSchema = z.enum(["INBOX", "STARRED", "SENT", "DRAFTS", "ALL", "ARCHIVED", "SPAM", "TRASH"]);
 
 const SendMailSchema = z.object({
   fromAddress: z.string().email().max(320),
   toEmail: z.string().email().max(320),
   toName: z.string().max(120).optional(),
+  cc: z.array(z.string().email().max(320)).max(20).optional(),
+  bcc: z.array(z.string().email().max(320)).max(20).optional(),
   subject: z.string().min(1).max(300),
   textBody: z.string().min(1).max(100_000),
   htmlBody: z.string().max(200_000).optional(),
   threadId: z.string().max(120).optional(),
+  draftId: z.string().max(120).optional(),
+  includeSignature: z.boolean().optional(),
 });
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
-  const denied = await requireAdminRequest(request);
+  const denied = await requireMailHubOwner(request);
   if (denied) return denied;
 
   await DomainMailRepository.ensureDefaultMailboxes();
@@ -44,25 +50,28 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ success: true, data: { messages } }, { headers: NO_STORE_HEADERS });
   }
 
-  const rawFolder = searchParams.get("folder");
-  const rawSource = searchParams.get("source");
+  const rawView = searchParams.get("view") || searchParams.get("folder");
+  const parsedView = rawView ? ViewSchema.safeParse(rawView) : null;
   const mailboxId = searchParams.get("mailboxId") || undefined;
+  const labelId = searchParams.get("labelId") || undefined;
+  const q = searchParams.get("q") || undefined;
+  const onlyUnread = searchParams.get("onlyUnread") === "true";
+  const view: MailHubView = parsedView?.success ? parsedView.data : rawView ? "INBOX" : "ALL";
 
-  const parsedFolder = rawFolder ? FolderSchema.safeParse(rawFolder) : null;
-  const parsedSource = rawSource ? SourceSchema.safeParse(rawSource) : null;
-
-  const threads = await DomainMailRepository.listThreads({
+  const threads = await DomainMailHubRepository.listHubThreads({
     mailboxId,
-    folder: parsedFolder?.success ? (parsedFolder.data as MailFolder) : undefined,
-    source: parsedSource?.success ? (parsedSource.data as MailThreadSource) : undefined,
-    limit: 60,
+    view,
+    labelId,
+    q,
+    onlyUnread,
+    limit: 80,
   });
 
   return NextResponse.json({ success: true, data: { threads } }, { headers: NO_STORE_HEADERS });
 }
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
-  const denied = await requireAdminRequest(request);
+  const denied = await requireMailHubOwner(request);
   if (denied) return denied;
 
   const rl = await checkRateLimitAsync(getClientIp(request), RateLimitPresets.MAIL_ADMIN_SEND);

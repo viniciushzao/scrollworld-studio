@@ -6,7 +6,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { requireAdminRequest } from "@/lib/security/require-admin";
+import { requireMailHubOwner } from "@/lib/security/require-mail-hub-owner";
 import { DomainMailRepository } from "@/lib/db/domain-mail-repository";
 
 export const runtime = "nodejs";
@@ -20,7 +20,7 @@ const AddSuppressionSchema = z.object({
 });
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
-  const denied = await requireAdminRequest(request);
+  const denied = await requireMailHubOwner(request);
   if (denied) return denied;
 
   const suppressions = await DomainMailRepository.listSuppressions(150);
@@ -28,7 +28,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 }
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
-  const denied = await requireAdminRequest(request);
+  const denied = await requireMailHubOwner(request);
   if (denied) return denied;
 
   let rawBody: unknown;
@@ -52,7 +52,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 }
 
 export async function DELETE(request: NextRequest): Promise<NextResponse> {
-  const denied = await requireAdminRequest(request);
+  const denied = await requireMailHubOwner(request);
   if (denied) return denied;
 
   const email = new URL(request.url).searchParams.get("email");
