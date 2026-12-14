@@ -926,6 +926,7 @@ enum MailFolder {
   SENT
   ARCHIVED
   SPAM
+  TRASH
 }
 
 enum MailThreadSource {
@@ -948,7 +949,10 @@ model DomainMailbox {
   displayName String       @map("display_name")
   isActive    Boolean      @default(true) @map("is_active")
   isCatchAll  Boolean      @default(false) @map("is_catch_all")
+  canSend     Boolean      @default(true) @map("can_send")
+  canReceive  Boolean      @default(true) @map("can_receive")
   threads     MailThread[]
+  drafts      MailDraft[]
   createdAt   DateTime     @default(now()) @map("created_at")
   updatedAt   DateTime     @updatedAt @map("updated_at")
 
@@ -957,24 +961,29 @@ model DomainMailbox {
 }
 
 model MailThread {
-  id            String           @id @default(cuid())
-  mailboxId     String           @map("mailbox_id")
-  mailbox       DomainMailbox    @relation(fields: [mailboxId], references: [id], onDelete: Cascade)
+  id            String            @id @default(cuid())
+  mailboxId     String            @map("mailbox_id")
+  mailbox       DomainMailbox     @relation(fields: [mailboxId], references: [id], onDelete: Cascade)
   subject       String
-  externalEmail String           @map("external_email")
-  externalName  String?          @map("external_name")
-  folder        MailFolder       @default(INBOX)
-  source        MailThreadSource @default(INBOUND)
-  unreadCount   Int              @default(0) @map("unread_count")
-  repliedAt     DateTime?        @map("replied_at")
-  lastMessageAt DateTime         @default(now()) @map("last_message_at")
+  externalEmail String            @map("external_email")
+  externalName  String?           @map("external_name")
+  folder        MailFolder        @default(INBOX)
+  source        MailThreadSource  @default(INBOUND)
+  unreadCount   Int               @default(0) @map("unread_count")
+  isStarred     Boolean           @default(false) @map("is_starred")
+  deletedAt     DateTime?         @map("deleted_at")
+  repliedAt     DateTime?         @map("replied_at")
+  lastMessageAt DateTime          @default(now()) @map("last_message_at")
   messages      MailMessage[]
-  createdAt     DateTime         @default(now()) @map("created_at")
-  updatedAt     DateTime         @updatedAt @map("updated_at")
+  labels        MailThreadLabel[]
+  createdAt     DateTime          @default(now()) @map("created_at")
+  updatedAt     DateTime          @updatedAt @map("updated_at")
 
   @@index([mailboxId, lastMessageAt(sort: Desc)])
+  @@index([mailboxId, isStarred])
   @@index([externalEmail])
   @@index([folder, lastMessageAt(sort: Desc)])
+  @@index([deletedAt])
   @@map("mail_threads")
 }
 
@@ -987,6 +996,8 @@ model MailMessage {
   fromName          String?       @map("from_name")
   toEmail           String        @map("to_email")
   toName            String?       @map("to_name")
+  ccEmails          String[]      @default([]) @map("cc_emails")
+  bccEmails         String[]      @default([]) @map("bcc_emails")
   subject           String
   textBody          String        @db.Text @map("text_body")
   htmlBody          String?       @db.Text @map("html_body")
@@ -1000,6 +1011,46 @@ model MailMessage {
   @@index([rfcMessageId])
   @@index([inReplyTo])
   @@map("mail_messages")
+}
+
+model MailDraft {
+  id               String        @id @default(cuid())
+  mailboxId        String        @map("mailbox_id")
+  mailbox          DomainMailbox @relation(fields: [mailboxId], references: [id], onDelete: Cascade)
+  threadId         String?       @map("thread_id")
+  toEmail          String        @default("") @map("to_email")
+  toName           String?       @map("to_name")
+  ccEmails         String[]      @default([]) @map("cc_emails")
+  bccEmails        String[]      @default([]) @map("bcc_emails")
+  subject          String        @default("")
+  textBody         String        @default("") @db.Text @map("text_body")
+  includeSignature Boolean       @default(true) @map("include_signature")
+  createdAt        DateTime      @default(now()) @map("created_at")
+  updatedAt        DateTime      @updatedAt @map("updated_at")
+
+  @@index([mailboxId, updatedAt(sort: Desc)])
+  @@map("mail_drafts")
+}
+
+model MailLabel {
+  id        String            @id @default(cuid())
+  name      String            @unique
+  color     String            @default("#2997ff")
+  threads   MailThreadLabel[]
+  createdAt DateTime          @default(now()) @map("created_at")
+
+  @@map("mail_labels")
+}
+
+model MailThreadLabel {
+  threadId String     @map("thread_id")
+  labelId  String     @map("label_id")
+  thread   MailThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  label    MailLabel  @relation(fields: [labelId], references: [id], onDelete: Cascade)
+
+  @@id([threadId, labelId])
+  @@index([labelId])
+  @@map("mail_thread_labels")
 }
 
 model MailSuppression {

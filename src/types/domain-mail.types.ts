@@ -1,17 +1,33 @@
 /**
  * Strict TypeScript contracts for Domain Mail (`orbitflow.space`),
- * Cloudflare Email Routing inbound webhook, and outbound agent sync.
- * Zero `any` policy enforced per AGENTS.md.
+ * OrbitFlow Mail Hub (Gmail-style workspace), Cloudflare inbound webhook,
+ * and outbound agent sync. Zero `any` policy enforced per AGENTS.md.
  */
 
 export type MailDirection = "INBOUND" | "OUTBOUND";
-export type MailFolder = "INBOX" | "SENT" | "ARCHIVED" | "SPAM";
+export type MailFolder = "INBOX" | "SENT" | "ARCHIVED" | "SPAM" | "TRASH";
+export type MailHubView =
+  | "INBOX"
+  | "STARRED"
+  | "SENT"
+  | "DRAFTS"
+  | "ALL"
+  | "ARCHIVED"
+  | "SPAM"
+  | "TRASH";
 export type MailThreadSource = "MANUAL" | "OUTBOUND_AGENT" | "INBOUND";
 export type MailSuppressionReason =
   | "OPTED_OUT"
   | "HARD_BOUNCE"
   | "INVALID_EMAIL"
   | "SPAM_COMPLAINT";
+
+export interface MailLabelDTO {
+  id: string;
+  name: string;
+  color: string;
+  createdAtIso: string;
+}
 
 export interface DomainMailboxDTO {
   id: string;
@@ -20,7 +36,19 @@ export interface DomainMailboxDTO {
   displayName: string;
   isActive: boolean;
   isCatchAll: boolean;
+  canSend: boolean;
+  canReceive: boolean;
   createdAtIso: string;
+}
+
+export interface MailboxCountsDTO {
+  mailboxId: string;
+  inboxUnread: number;
+  inboxTotal: number;
+  sentTotal: number;
+  draftsTotal: number;
+  trashTotal: number;
+  starredTotal: number;
 }
 
 export interface MailMessageDTO {
@@ -31,6 +59,8 @@ export interface MailMessageDTO {
   fromName: string | null;
   toEmail: string;
   toName: string | null;
+  ccEmails: string[];
+  bccEmails: string[];
   subject: string;
   textBody: string;
   htmlBody: string | null;
@@ -51,10 +81,59 @@ export interface MailThreadDTO {
   folder: MailFolder;
   source: MailThreadSource;
   unreadCount: number;
+  isStarred: boolean;
+  deletedAtIso: string | null;
   repliedAtIso: string | null;
   lastMessageAtIso: string;
+  labels: MailLabelDTO[];
   lastMessagePreview?: string;
 }
+
+export interface MailDraftDTO {
+  id: string;
+  mailboxId: string;
+  mailboxAddress: string;
+  threadId: string | null;
+  toEmail: string;
+  toName: string | null;
+  ccEmails: string[];
+  bccEmails: string[];
+  subject: string;
+  textBody: string;
+  includeSignature: boolean;
+  createdAtIso: string;
+  updatedAtIso: string;
+}
+
+export interface SaveMailDraftInput {
+  id?: string;
+  mailboxId: string;
+  threadId?: string | null;
+  toEmail?: string;
+  toName?: string | null;
+  ccEmails?: string[];
+  bccEmails?: string[];
+  subject?: string;
+  textBody?: string;
+  includeSignature?: boolean;
+}
+
+export interface UpdateMailThreadInput {
+  folder?: MailFolder;
+  isStarred?: boolean;
+  unreadCount?: number;
+  labelIds?: string[];
+}
+
+export type BulkThreadAction =
+  | "MARK_READ"
+  | "MARK_UNREAD"
+  | "STAR"
+  | "UNSTAR"
+  | "ARCHIVE"
+  | "MOVE_TO_TRASH"
+  | "RESTORE"
+  | "DELETE_FOREVER";
 
 export interface MailSuppressionDTO {
   id: string;
@@ -89,10 +168,14 @@ export interface SendDomainMailInput {
   fromAddress: string;
   toEmail: string;
   toName?: string;
+  cc?: string[];
+  bcc?: string[];
   subject: string;
   textBody: string;
   htmlBody?: string;
   threadId?: string;
+  draftId?: string;
+  includeSignature?: boolean;
   source?: MailThreadSource;
   skipSuppressionCheck?: boolean;
 }
@@ -106,6 +189,7 @@ export interface SendDomainMailResult {
   code?:
     | "MAILBOX_NOT_FOUND"
     | "MAILBOX_INACTIVE"
+    | "MAILBOX_SEND_DISABLED"
     | "INVALID_RECIPIENT"
     | "HEADER_INJECTION"
     | "SUPPRESSED_RECIPIENT"

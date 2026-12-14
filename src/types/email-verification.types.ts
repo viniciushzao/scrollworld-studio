@@ -69,6 +69,8 @@ export interface EmailDeliveryLog {
 export interface BrevoSendEmailPayload {
   toEmail: string;
   toName: string;
+  cc?: string[];
+  bcc?: string[];
   subject: string;
   htmlContent: string;
   textContent?: string;

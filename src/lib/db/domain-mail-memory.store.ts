@@ -22,6 +22,8 @@ export interface MemMailbox {
   displayName: string;
   isActive: boolean;
   isCatchAll: boolean;
+  canSend?: boolean;
+  canReceive?: boolean;
   createdAt: Date;
 }
 
@@ -34,6 +36,8 @@ export interface MemThread {
   folder: MailFolder;
   source: MailThreadSource;
   unreadCount: number;
+  isStarred?: boolean;
+  deletedAt?: Date | null;
   repliedAt: Date | null;
   lastMessageAt: Date;
   createdAt: Date;
@@ -47,6 +51,8 @@ export interface MemMessage {
   fromName: string | null;
   toEmail: string;
   toName: string | null;
+  ccEmails?: string[];
+  bccEmails?: string[];
   subject: string;
   textBody: string;
   htmlBody: string | null;
@@ -90,6 +96,8 @@ export function mapMailboxRow(row: MemMailbox): DomainMailboxDTO {
     displayName: row.displayName,
     isActive: row.isActive,
     isCatchAll: row.isCatchAll,
+    canSend: row.canSend ?? true,
+    canReceive: row.canReceive ?? true,
     createdAtIso: row.createdAt.toISOString(),
   };
 }
@@ -103,6 +111,8 @@ export function mapMessageRow(row: MemMessage): MailMessageDTO {
     fromName: row.fromName,
     toEmail: row.toEmail,
     toName: row.toName,
+    ccEmails: row.ccEmails ?? [],
+    bccEmails: row.bccEmails ?? [],
     subject: row.subject,
     textBody: row.textBody,
     htmlBody: row.htmlBody,
@@ -136,8 +146,11 @@ function mapMemThread(t: MemThread, preview?: string): MailThreadDTO {
     folder: t.folder,
     source: t.source,
     unreadCount: t.unreadCount,
+    isStarred: t.isStarred ?? false,
+    deletedAtIso: t.deletedAt ? t.deletedAt.toISOString() : null,
     repliedAtIso: t.repliedAt ? t.repliedAt.toISOString() : null,
     lastMessageAtIso: t.lastMessageAt.toISOString(),
+    labels: [],
     ...(preview !== undefined ? { lastMessagePreview: preview } : {}),
   };
 }

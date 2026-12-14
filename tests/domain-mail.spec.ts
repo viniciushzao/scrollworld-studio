@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { NextRequest } from "next/server";
-import type { DomainMailboxDTO, MailSuppressionDTO } from "../src/types/domain-mail.types";
+import type {
+  DomainMailboxDTO,
+  MailDraftDTO,
+  MailLabelDTO,
+  MailSuppressionDTO,
+  MailboxCountsDTO,
+} from "../src/types/domain-mail.types";
 import type { BrevoSendEmailPayload as BrevoPayload } from "../src/types/email-verification.types";
 import { createAuthToken } from "../src/lib/security/auth";
 import { middleware } from "../src/middleware";
@@ -42,7 +48,39 @@ async function runDomainMailTests(): Promise<void> {
     displayName: "OrbitFlow Commercial",
     isActive: true,
     isCatchAll: false,
+    canSend: true,
+    canReceive: true,
     createdAtIso: new Date().toISOString(),
+  };
+  const sampleLabel: MailLabelDTO = {
+    id: "lbl_vip",
+    name: "VIP",
+    color: "#2997ff",
+    createdAtIso: new Date().toISOString(),
+  };
+  const sampleDraft: MailDraftDTO = {
+    id: "drf_1",
+    mailboxId: "mbx_commercial",
+    mailboxAddress: "commercial@orbitflow.space",
+    threadId: null,
+    toEmail: "lead@brand.com",
+    toName: "Lead",
+    ccEmails: ["cc@brand.com"],
+    bccEmails: [],
+    subject: "Proposta",
+    textBody: "Texto",
+    includeSignature: true,
+    createdAtIso: new Date().toISOString(),
+    updatedAtIso: new Date().toISOString(),
+  };
+  const sampleCounts: MailboxCountsDTO = {
+    mailboxId: "mbx_commercial",
+    inboxUnread: 1,
+    inboxTotal: 2,
+    sentTotal: 1,
+    draftsTotal: 1,
+    trashTotal: 0,
+    starredTotal: 1,
   };
   const sampleSuppression: MailSuppressionDTO = {
     id: "sup_1",
@@ -52,6 +90,10 @@ async function runDomainMailTests(): Promise<void> {
     createdAtIso: new Date().toISOString(),
   };
   assert.equal(sampleMailbox.address, "commercial@orbitflow.space");
+  assert.equal(sampleMailbox.canSend && sampleMailbox.canReceive, true);
+  assert.equal(sampleLabel.color, "#2997ff");
+  assert.equal(sampleDraft.includeSignature, true);
+  assert.equal(sampleCounts.draftsTotal, 1);
   assert.equal(sampleSuppression.reason, "OPTED_OUT");
 
   // Task 2: Security helpers

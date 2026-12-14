@@ -36,6 +36,8 @@ interface PrismaThreadWithRelations {
   folder: MailFolder;
   source: MailThreadSource;
   unreadCount: number;
+  isStarred?: boolean;
+  deletedAt?: Date | null;
   repliedAt: Date | null;
   lastMessageAt: Date;
   messages?: Array<{ textBody: string }>;
@@ -60,8 +62,11 @@ function mapPrismaThread(t: PrismaThreadWithRelations, includePreview: boolean):
     folder: t.folder,
     source: t.source,
     unreadCount: t.unreadCount,
+    isStarred: t.isStarred ?? false,
+    deletedAtIso: t.deletedAt ? t.deletedAt.toISOString() : null,
     repliedAtIso: t.repliedAt ? t.repliedAt.toISOString() : null,
     lastMessageAtIso: t.lastMessageAt.toISOString(),
+    labels: [],
     ...(includePreview ? { lastMessagePreview: t.messages?.[0]?.textBody.slice(0, 120) } : {}),
   };
 }
