@@ -71,22 +71,65 @@ export interface MemSuppression {
   createdAt: Date;
 }
 
+export interface MemDraft {
+  id: string;
+  mailboxId: string;
+  threadId: string | null;
+  toEmail: string;
+  toName: string | null;
+  ccEmails: string[];
+  bccEmails: string[];
+  subject: string;
+  textBody: string;
+  includeSignature: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface MemLabel {
+  id: string;
+  name: string;
+  color: string;
+  createdAt: Date;
+}
+
 const gMailMem = globalThis as unknown as {
   __domainMailboxes?: Map<string, MemMailbox>;
   __mailThreads?: Map<string, MemThread>;
   __mailMessages?: Map<string, MemMessage>;
   __mailSuppressions?: Map<string, MemSuppression>;
+  __mailDrafts?: Map<string, MemDraft>;
+  __mailLabels?: Map<string, MemLabel>;
+  __mailThreadLabels?: Map<string, Set<string>>;
 };
 
 const memMailboxes = gMailMem.__domainMailboxes ?? new Map<string, MemMailbox>();
 const memThreads = gMailMem.__mailThreads ?? new Map<string, MemThread>();
 const memMessages = gMailMem.__mailMessages ?? new Map<string, MemMessage>();
 const memSuppressions = gMailMem.__mailSuppressions ?? new Map<string, MemSuppression>();
+const memDrafts = gMailMem.__mailDrafts ?? new Map<string, MemDraft>();
+const memLabels = gMailMem.__mailLabels ?? new Map<string, MemLabel>();
+const memThreadLabels = gMailMem.__mailThreadLabels ?? new Map<string, Set<string>>();
 
 gMailMem.__domainMailboxes = memMailboxes;
 gMailMem.__mailThreads = memThreads;
 gMailMem.__mailMessages = memMessages;
 gMailMem.__mailSuppressions = memSuppressions;
+gMailMem.__mailDrafts = memDrafts;
+gMailMem.__mailLabels = memLabels;
+gMailMem.__mailThreadLabels = memThreadLabels;
+
+export function getMailMemoryState() {
+  return {
+    memMailboxes,
+    memThreads,
+    memMessages,
+    memSuppressions,
+    memDrafts,
+    memLabels,
+    memThreadLabels,
+  };
+}
 
 export function mapMailboxRow(row: MemMailbox): DomainMailboxDTO {
   return {
@@ -161,9 +204,18 @@ export const DomainMailMemoryStore = {
     memThreads.clear();
     memMessages.clear();
     memSuppressions.clear();
+    memDrafts.clear();
+    memLabels.clear();
+    memThreadLabels.clear();
   },
 
-  createMailbox(input: { localPart: string; displayName: string; isCatchAll?: boolean }): DomainMailboxDTO {
+  createMailbox(input: {
+    localPart: string;
+    displayName: string;
+    isCatchAll?: boolean;
+    canSend?: boolean;
+    canReceive?: boolean;
+  }): DomainMailboxDTO {
     const domain = getConfiguredMailDomain();
     const localPart = input.localPart.trim().toLowerCase();
     const address = `${localPart}@${domain}`;
@@ -183,6 +235,8 @@ export const DomainMailMemoryStore = {
       displayName: input.displayName.trim(),
       isActive: true,
       isCatchAll,
+      canSend: input.canSend ?? true,
+      canReceive: input.canReceive ?? true,
       createdAt: new Date(),
     };
     memMailboxes.set(row.id, row);
@@ -208,7 +262,13 @@ export const DomainMailMemoryStore = {
 
   updateMailbox(
     id: string,
-    patch: { isActive?: boolean; isCatchAll?: boolean; displayName?: string }
+    patch: {
+      isActive?: boolean;
+      isCatchAll?: boolean;
+      displayName?: string;
+      canSend?: boolean;
+      canReceive?: boolean;
+    }
   ): DomainMailboxDTO | null {
     const row = memMailboxes.get(id);
     if (!row) return null;
@@ -217,6 +277,8 @@ export const DomainMailMemoryStore = {
     }
     if (typeof patch.isActive === "boolean") row.isActive = patch.isActive;
     if (typeof patch.isCatchAll === "boolean") row.isCatchAll = patch.isCatchAll;
+    if (typeof patch.canSend === "boolean") row.canSend = patch.canSend;
+    if (typeof patch.canReceive === "boolean") row.canReceive = patch.canReceive;
     if (typeof patch.displayName === "string") row.displayName = patch.displayName.trim();
     return mapMailboxRow(row);
   },
@@ -260,6 +322,8 @@ export const DomainMailMemoryStore = {
     fromName?: string | null;
     toEmail: string;
     toName?: string | null;
+    ccEmails?: string[];
+    bccEmails?: string[];
     textBody: string;
     htmlBody?: string | null;
     rfcMessageId?: string | null;
@@ -301,6 +365,8 @@ export const DomainMailMemoryStore = {
       fromName: input.fromName ?? null,
       toEmail: normalizeEmailAddress(input.toEmail),
       toName: input.toName ?? null,
+      ccEmails: (input.ccEmails ?? []).map(normalizeEmailAddress),
+      bccEmails: (input.bccEmails ?? []).map(normalizeEmailAddress),
       subject: input.subject,
       textBody: input.textBody,
       htmlBody: input.htmlBody ?? null,

@@ -22,6 +22,7 @@ import {
   sanitizeEmailHtml,
 } from "../src/services/mail/mail-security.service";
 import { DomainMailRepository } from "../src/lib/db/domain-mail-repository";
+import { DomainMailHubRepository } from "../src/lib/db/domain-mail-hub.repository";
 import { BrevoEmailProvider } from "../src/services/email/brevo.provider";
 import { DomainMailService } from "../src/services/mail/domain-mail.service";
 import { POST as inboundWebhookPost } from "../src/app/api/webhooks/mail-inbound/route";
@@ -496,11 +497,129 @@ async function runDomainMailTests(): Promise<void> {
     assert.equal(styleCheck.valid, true);
     assert.equal(styleCheck.linkCount, 1);
     assert.equal(isEligibleForSend(sampleLead), true);
+
+    // Mail Hub Task 3: Gmail folder semantics, Drafts, Labels, Search & Trash
+    DomainMailRepository.clearMemoryStores();
+    const hubMailboxes = await DomainMailRepository.ensureDefaultMailboxes();
+    const commercialMbx = hubMailboxes.find((m) => m.address === "commercial@orbitflow.space")!;
+    const supportMbx = hubMailboxes.find((m) => m.address === "support_@orbitflow.space")!;
+
+    const thrA = await DomainMailRepository.appendMessageToThread({
+      mailboxId: commercialMbx.id,
+      subject: "Proposta Relogios",
+      externalEmail: "buyer@rolex.com",
+      externalName: "Buyer",
+      folder: "INBOX",
+      source: "INBOUND",
+      direction: "INBOUND",
+      fromEmail: "buyer@rolex.com",
+      toEmail: commercialMbx.address,
+      textBody: "Queremos testar ScrollWorld na pagina do produto.",
+    });
+    await DomainMailRepository.appendMessageToThread({
+      threadId: thrA.threadId,
+      mailboxId: commercialMbx.id,
+      subject: "Proposta Relogios",
+      externalEmail: "buyer@rolex.com",
+      folder: "SENT",
+      source: "INBOUND",
+      direction: "OUTBOUND",
+      fromEmail: commercialMbx.address,
+      toEmail: "buyer@rolex.com",
+      ccEmails: ["diretor@rolex.com"],
+      textBody: "Segue link de demonstracao.",
+    });
+
+    const thrB = await DomainMailRepository.appendMessageToThread({
+      mailboxId: supportMbx.id,
+      subject: "Duvida Suporte Relogios",
+      externalEmail: "help@other.com",
+      folder: "INBOX",
+      source: "INBOUND",
+      direction: "INBOUND",
+      fromEmail: "help@other.com",
+      toEmail: supportMbx.address,
+      textBody: "Relogios no mobile.",
+    });
+
+    // Review Focus #4: Thread with INBOUND + OUTBOUND appears in BOTH INBOX and SENT
+    const inboxCommercial = await DomainMailHubRepository.listHubThreads({
+      mailboxId: commercialMbx.id,
+      view: "INBOX",
+    });
+    const sentCommercial = await DomainMailHubRepository.listHubThreads({
+      mailboxId: commercialMbx.id,
+      view: "SENT",
+    });
+    assert.equal(inboxCommercial.some((t) => t.id === thrA.threadId), true);
+    assert.equal(sentCommercial.some((t) => t.id === thrA.threadId), true);
+
+    // Labels + Review Focus #6: Search & Label scoped strictly to mailboxId
+    const vipLabel = await DomainMailHubRepository.createLabel("VIP", "#00f3ff");
+    await DomainMailHubRepository.setThreadLabels(thrA.threadId, [vipLabel.id]);
+    await DomainMailHubRepository.setThreadLabels(thrB.threadId, [vipLabel.id]);
+
+    const searchCommercial = await DomainMailHubRepository.listHubThreads({
+      mailboxId: commercialMbx.id,
+      view: "ALL",
+      q: "Relogios",
+      labelId: vipLabel.id,
+    });
+    assert.equal(searchCommercial.length, 1);
+    assert.equal(searchCommercial[0]?.id, thrA.threadId);
+    assert.equal(searchCommercial[0]?.labels[0]?.name, "VIP");
+
+    // Drafts CRUD + Counts
+    const savedDraft = await DomainMailHubRepository.saveDraft({
+      mailboxId: commercialMbx.id,
+      toEmail: "prospect@brand.com",
+      ccEmails: ["cc@brand.com"],
+      subject: "Rascunho Comercial",
+      textBody: "Corpo inicial",
+    });
+    const updatedDraft = await DomainMailHubRepository.saveDraft({
+      id: savedDraft.id,
+      mailboxId: commercialMbx.id,
+      subject: "Rascunho Atualizado",
+    });
+    assert.equal(updatedDraft.subject, "Rascunho Atualizado");
+    assert.equal((await DomainMailHubRepository.listDrafts(commercialMbx.id)).length, 1);
+
+    const countsBeforeTrash = await DomainMailHubRepository.getMailboxCounts();
+    const comCounts = countsBeforeTrash.find((c) => c.mailboxId === commercialMbx.id);
+    assert.equal(comCounts?.inboxTotal, 1);
+    assert.equal(comCounts?.sentTotal, 1);
+    assert.equal(comCounts?.draftsTotal, 1);
+
+    // Review Focus #4: TRASH & Permanent Delete Guard
+    const badPermDelete = await DomainMailHubRepository.deleteThreadPermanently(thrA.threadId);
+    assert.equal(badPermDelete.deleted, false);
+    assert.equal(badPermDelete.reason, "NOT_IN_TRASH");
+
+    await DomainMailHubRepository.updateThread(thrA.threadId, { folder: "TRASH", isStarred: true });
+    assert.equal(
+      (await DomainMailHubRepository.listHubThreads({ mailboxId: commercialMbx.id, view: "INBOX" })).length,
+      0
+    );
+    assert.equal(
+      (await DomainMailHubRepository.listHubThreads({ mailboxId: commercialMbx.id, view: "TRASH" })).length,
+      1
+    );
+
+    const okPermDelete = await DomainMailHubRepository.deleteThreadPermanently(thrA.threadId);
+    assert.equal(okPermDelete.deleted, true);
+
+    await DomainMailHubRepository.deleteDraft(savedDraft.id);
+    assert.equal((await DomainMailHubRepository.listDrafts(commercialMbx.id)).length, 0);
+
+    // Delete mailbox guard (cannot delete last active mailbox)
+    const delSupport = await DomainMailHubRepository.deleteMailbox(supportMbx.id);
+    assert.equal(delSupport.deleted, true);
   } finally {
     BrevoEmailProvider.clearTransportHook();
   }
 
-  console.log("PASS: domain-mail Task 1, 2, 3, 4 & 5 checks");
+  console.log("PASS: domain-mail Hub Task 3 checks");
 }
 
 void runDomainMailTests().catch((err) => {

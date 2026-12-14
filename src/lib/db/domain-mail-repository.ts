@@ -115,6 +115,8 @@ export const DomainMailRepository = {
     localPart: string;
     displayName: string;
     isCatchAll?: boolean;
+    canSend?: boolean;
+    canReceive?: boolean;
   }): Promise<DomainMailboxDTO> {
     if (useMemoryMode()) return DomainMailMemoryStore.createMailbox(input);
 
@@ -122,13 +124,23 @@ export const DomainMailRepository = {
     const localPart = input.localPart.trim().toLowerCase();
     const address = `${localPart}@${domain}`;
     const isCatchAll = Boolean(input.isCatchAll);
+    const canSend = input.canSend ?? true;
+    const canReceive = input.canReceive ?? true;
 
     const row: MemMailbox = await prisma.$transaction(async (tx: typeof prisma) => {
       if (isCatchAll) {
         await tx.domainMailbox.updateMany({ where: { isCatchAll: true }, data: { isCatchAll: false } });
       }
       return tx.domainMailbox.create({
-        data: { localPart, address, displayName: input.displayName.trim(), isActive: true, isCatchAll },
+        data: {
+          localPart,
+          address,
+          displayName: input.displayName.trim(),
+          isActive: true,
+          isCatchAll,
+          canSend,
+          canReceive,
+        },
       });
     });
     return mapMailboxRow(row);
@@ -158,7 +170,13 @@ export const DomainMailRepository = {
 
   async updateMailbox(
     id: string,
-    patch: { isActive?: boolean; isCatchAll?: boolean; displayName?: string }
+    patch: {
+      isActive?: boolean;
+      isCatchAll?: boolean;
+      displayName?: string;
+      canSend?: boolean;
+      canReceive?: boolean;
+    }
   ): Promise<DomainMailboxDTO | null> {
     if (useMemoryMode()) return DomainMailMemoryStore.updateMailbox(id, patch);
     const updated: MemMailbox | null = await prisma.$transaction(async (tx: typeof prisma) => {
@@ -175,6 +193,8 @@ export const DomainMailRepository = {
         data: {
           ...(typeof patch.isActive === "boolean" ? { isActive: patch.isActive } : {}),
           ...(typeof patch.isCatchAll === "boolean" ? { isCatchAll: patch.isCatchAll } : {}),
+          ...(typeof patch.canSend === "boolean" ? { canSend: patch.canSend } : {}),
+          ...(typeof patch.canReceive === "boolean" ? { canReceive: patch.canReceive } : {}),
           ...(typeof patch.displayName === "string" ? { displayName: patch.displayName.trim() } : {}),
         },
       });
@@ -234,6 +254,8 @@ export const DomainMailRepository = {
     fromName?: string | null;
     toEmail: string;
     toName?: string | null;
+    ccEmails?: string[];
+    bccEmails?: string[];
     textBody: string;
     htmlBody?: string | null;
     rfcMessageId?: string | null;
@@ -280,6 +302,8 @@ export const DomainMailRepository = {
         fromName: input.fromName ?? null,
         toEmail: normalizeEmailAddress(input.toEmail),
         toName: input.toName ?? null,
+        ccEmails: (input.ccEmails ?? []).map(normalizeEmailAddress),
+        bccEmails: (input.bccEmails ?? []).map(normalizeEmailAddress),
         subject: input.subject,
         textBody: input.textBody,
         htmlBody: input.htmlBody ?? null,
