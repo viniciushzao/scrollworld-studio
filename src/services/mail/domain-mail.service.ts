@@ -8,6 +8,7 @@
 import * as crypto from "node:crypto";
 import { BrevoEmailProvider } from "@/services/email/brevo.provider";
 import { DomainMailRepository } from "@/lib/db/domain-mail-repository";
+import { DomainMailHubRepository } from "@/lib/db/domain-mail-hub.repository";
 import {
   assertSafeHeaderValue,
   createUnsubscribeToken,
@@ -17,6 +18,11 @@ import {
   sanitizeEmailHtml,
 } from "@/services/mail/mail-security.service";
 import {
+  buildBrandSignatureHtml,
+  buildHtmlFromText,
+  normalizeRecipientList,
+} from "@/services/mail/domain-mail-format.helper";
+import {
   InboundIngestResult,
   InboundMailWebhookPayload,
   MailMessageDTO,
@@ -25,20 +31,6 @@ import {
   SendDomainMailInput,
   SendDomainMailResult,
 } from "@/types/domain-mail.types";
-
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-
-function buildHtmlFromText(text: string): string {
-  const safe = escapeHtml(text).replace(/\r?\n/g, "<br/>");
-  return `<div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; font-size: 14px; line-height: 1.55; color: #1d1d1f;">${safe}</div>`;
-}
 
 export const DomainMailService = {
   async sendEmail(input: SendDomainMailInput): Promise<SendDomainMailResult> {
@@ -63,6 +55,24 @@ export const DomainMailService = {
       };
     }
 
+    const ccCheck = normalizeRecipientList(input.cc);
+    if (!ccCheck.ok) {
+      return {
+        success: false,
+        code: ccCheck.code || "INVALID_RECIPIENT",
+        error: "Endereço inválido em Cc.",
+      };
+    }
+
+    const bccCheck = normalizeRecipientList(input.bcc);
+    if (!bccCheck.ok) {
+      return {
+        success: false,
+        code: bccCheck.code || "INVALID_RECIPIENT",
+        error: "Endereço inválido em Cco.",
+      };
+    }
+
     const fromNormalized = normalizeEmailAddress(input.fromAddress);
     const toNormalized = normalizeEmailAddress(input.toEmail);
     const mailbox = await DomainMailRepository.findMailboxByAddress(fromNormalized);
@@ -80,6 +90,14 @@ export const DomainMailService = {
         success: false,
         code: "MAILBOX_INACTIVE",
         error: `Caixa remetente '${fromNormalized}' está desativada.`,
+      };
+    }
+
+    if (!mailbox.canSend) {
+      return {
+        success: false,
+        code: "MAILBOX_SEND_DISABLED",
+        error: `Envio desativado para a caixa '${fromNormalized}'.`,
       };
     }
 
@@ -114,13 +132,20 @@ export const DomainMailService = {
     if (inReplyTo) headers["In-Reply-To"] = inReplyTo;
     if (references.length > 0) headers["References"] = references.join(" ");
 
-    const htmlContent = input.htmlBody
+    const baseHtml = input.htmlBody
       ? sanitizeEmailHtml(input.htmlBody)
       : buildHtmlFromText(input.textBody);
+    const shouldAppendSignature =
+      input.includeSignature !== false && input.source !== "OUTBOUND_AGENT";
+    const htmlContent = shouldAppendSignature
+      ? `${baseHtml}${buildBrandSignatureHtml(mailbox.address)}`
+      : baseHtml;
 
     const providerRes = await BrevoEmailProvider.sendTransactionalEmail({
       toEmail: toNormalized,
       toName: input.toName?.trim() || toNormalized.split("@")[0],
+      cc: ccCheck.emails,
+      bcc: bccCheck.emails,
       subject: input.subject.trim(),
       htmlContent,
       textContent: input.textBody,
@@ -151,6 +176,8 @@ export const DomainMailService = {
       fromName: mailbox.displayName,
       toEmail: toNormalized,
       toName: input.toName?.trim() || null,
+      ccEmails: ccCheck.emails,
+      bccEmails: bccCheck.emails,
       textBody: input.textBody,
       htmlBody: htmlContent,
       rfcMessageId,
@@ -159,12 +186,42 @@ export const DomainMailService = {
       providerMessageId: providerRes.messageId || null,
     });
 
+    if (input.draftId) {
+      await DomainMailHubRepository.deleteDraft(input.draftId);
+    }
+
     return {
       success: true,
       threadId: saved.threadId,
       message: saved.message,
       providerMessageId: providerRes.messageId,
     };
+  },
+
+  async sendDraft(
+    draftId: string
+  ): Promise<SendDomainMailResult & { draftNotFound?: boolean }> {
+    const draft = await DomainMailHubRepository.getDraftById(draftId);
+    if (!draft) {
+      return {
+        success: false,
+        draftNotFound: true,
+        error: "Rascunho não encontrado.",
+      };
+    }
+    return this.sendEmail({
+      fromAddress: draft.mailboxAddress,
+      toEmail: draft.toEmail,
+      toName: draft.toName || undefined,
+      cc: draft.ccEmails,
+      bcc: draft.bccEmails,
+      subject: draft.subject,
+      textBody: draft.textBody,
+      threadId: draft.threadId || undefined,
+      draftId: draft.id,
+      includeSignature: draft.includeSignature,
+      source: "MANUAL",
+    });
   },
 
   async ingestInbound(payload: InboundMailWebhookPayload): Promise<InboundIngestResult> {
@@ -186,12 +243,17 @@ export const DomainMailService = {
       }
     }
 
-    let mailbox = await DomainMailRepository.findMailboxByAddress(toNormalized);
-    if (!mailbox) {
-      mailbox = await DomainMailRepository.findCatchAllMailbox();
+    const exactMailbox = await DomainMailRepository.findMailboxByAddress(toNormalized);
+    if (exactMailbox && (!exactMailbox.isActive || !exactMailbox.canReceive)) {
+      return {
+        status: "NOT_FOUND",
+        reason: `Caixa '${toNormalized}' inativa ou com recebimento desativado.`,
+      };
     }
 
-    if (!mailbox || !mailbox.isActive) {
+    const mailbox = exactMailbox ?? (await DomainMailRepository.findCatchAllMailbox());
+
+    if (!mailbox || !mailbox.isActive || !mailbox.canReceive) {
       return {
         status: "NOT_FOUND",
         reason: `Nenhuma caixa ativa ou catch-all para '${toNormalized}'.`,

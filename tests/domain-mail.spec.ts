@@ -615,11 +615,75 @@ async function runDomainMailTests(): Promise<void> {
     // Delete mailbox guard (cannot delete last active mailbox)
     const delSupport = await DomainMailHubRepository.deleteMailbox(supportMbx.id);
     assert.equal(delSupport.deleted, true);
+
+    // Mail Hub Task 4: canSend/canReceive flags, Cc/Bcc, PNG Signature & sendDraft
+    const sendOnlyMbx = await DomainMailRepository.createMailbox({
+      localPart: "no-reply",
+      displayName: "No Reply",
+      canSend: true,
+      canReceive: false,
+    });
+    const recvOnlyMbx = await DomainMailRepository.createMailbox({
+      localPart: "inbound-only",
+      displayName: "Inbound Only",
+      canSend: false,
+      canReceive: true,
+    });
+
+    const sendBlockedRes = await DomainMailService.sendEmail({
+      fromAddress: recvOnlyMbx.address,
+      toEmail: "lead@brand.com",
+      subject: "Blocked Send",
+      textBody: "Should fail",
+    });
+    assert.equal(sendBlockedRes.success, false);
+    assert.equal(sendBlockedRes.code, "MAILBOX_SEND_DISABLED");
+
+    const recvBlockedRes = await DomainMailService.ingestInbound({
+      to: sendOnlyMbx.address,
+      from: "external@brand.com",
+      subject: "Blocked Receive",
+      textBody: "Should fail",
+      rfcMessageId: "<recv-blocked-01@brand.com>",
+    });
+    assert.equal(recvBlockedRes.status, "NOT_FOUND");
+
+    const hubCaptures: BrevoPayload[] = [];
+    BrevoEmailProvider.setTransportHook(async (p) => {
+      hubCaptures.push(p);
+      return { messageId: `<hub-draft-${hubCaptures.length}@orbitflow.space>` };
+    });
+
+    const draftToDispatch = await DomainMailHubRepository.saveDraft({
+      mailboxId: commercialMbx.id,
+      toEmail: "vip@brand.com",
+      toName: "VIP Brand",
+      ccEmails: ["cc1@brand.com"],
+      bccEmails: ["bcc1@brand.com"],
+      subject: "Proposta VIP",
+      textBody: "Ola VIP",
+      includeSignature: true,
+    });
+
+    const draftSendRes = await DomainMailService.sendDraft(draftToDispatch.id);
+    assert.equal(draftSendRes.success, true);
+    assert.deepEqual(hubCaptures[0]?.cc, ["cc1@brand.com"]);
+    assert.deepEqual(hubCaptures[0]?.bcc, ["bcc1@brand.com"]);
+    assert.equal(
+      hubCaptures[0]?.htmlContent.includes("/api/mail/signature?email=commercial%40orbitflow.space"),
+      true
+    );
+    assert.equal(await DomainMailHubRepository.getDraftById(draftToDispatch.id), null);
+
+    // Review Focus #5: second sendDraft call returns draftNotFound
+    const secondDraftSend = await DomainMailService.sendDraft(draftToDispatch.id);
+    assert.equal(secondDraftSend.success, false);
+    assert.equal(secondDraftSend.draftNotFound, true);
   } finally {
     BrevoEmailProvider.clearTransportHook();
   }
 
-  console.log("PASS: domain-mail Hub Task 3 checks");
+  console.log("PASS: domain-mail Hub Task 4 checks");
 }
 
 void runDomainMailTests().catch((err) => {

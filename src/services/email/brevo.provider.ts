@@ -126,6 +126,12 @@ export class BrevoEmailProvider {
             name: payload.toName || payload.toEmail.split("@")[0],
           },
         ],
+        ...(payload.cc && payload.cc.length > 0
+          ? { cc: payload.cc.map((email) => ({ email })) }
+          : {}),
+        ...(payload.bcc && payload.bcc.length > 0
+          ? { bcc: payload.bcc.map((email) => ({ email })) }
+          : {}),
         ...(payload.replyTo ? { replyTo: { email: payload.replyTo } } : {}),
         subject: payload.subject,
         htmlContent: payload.htmlContent,
