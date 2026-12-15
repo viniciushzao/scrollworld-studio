@@ -837,6 +837,31 @@ async function runDomainMailTests(): Promise<void> {
       200
     );
 
+    // Regression: deleting a thread referenced by a reply draft clears draft.threadId (SetNull) so sendDraft succeeds
+    const orphanTarget = await DomainMailService.sendEmail({
+      fromAddress: commercialMbx.address,
+      toEmail: "orphan@brand.com",
+      subject: "Thread to delete",
+      textBody: "Initial message",
+      includeSignature: false,
+    });
+    assert.equal(orphanTarget.success, true);
+    const orphanReplyDraft = await DomainMailHubRepository.saveDraft({
+      mailboxId: commercialMbx.id,
+      threadId: orphanTarget.threadId,
+      toEmail: "orphan@brand.com",
+      subject: "Re: Thread to delete",
+      textBody: "Reply after thread deletion",
+      includeSignature: false,
+    });
+    await DomainMailHubRepository.bulkUpdateThreads([orphanTarget.threadId!], "MOVE_TO_TRASH");
+    const delOrphanRes = await DomainMailHubRepository.deleteThreadPermanently(orphanTarget.threadId!);
+    assert.equal(delOrphanRes.deleted, true);
+    const refreshedDraft = await DomainMailHubRepository.getDraftById(orphanReplyDraft.id);
+    assert.equal(refreshedDraft?.threadId, null);
+    const sendOrphanDraft = await DomainMailService.sendDraft(orphanReplyDraft.id);
+    assert.equal(sendOrphanDraft.success, true);
+
     const tempDraft = await DomainMailHubRepository.saveDraft({
       mailboxId: commercialMbx.id,
       subject: "Descartar",

@@ -179,6 +179,19 @@ export function mapSuppressionRow(row: MemSuppression): MailSuppressionDTO {
 
 function mapMemThread(t: MemThread, preview?: string): MailThreadDTO {
   const mbx = memMailboxes.get(t.mailboxId);
+  const { memThreadLabels, memLabels } = getMailMemoryState();
+  const labelIds = memThreadLabels.get(t.id);
+  const labels = labelIds
+    ? Array.from(labelIds)
+        .map((id) => memLabels.get(id))
+        .filter((l): l is NonNullable<typeof l> => Boolean(l))
+        .map((l) => ({
+          id: l.id,
+          name: l.name,
+          color: l.color,
+          createdAtIso: l.createdAt.toISOString(),
+        }))
+    : [];
   return {
     id: t.id,
     mailboxId: t.mailboxId,
@@ -193,7 +206,7 @@ function mapMemThread(t: MemThread, preview?: string): MailThreadDTO {
     deletedAtIso: t.deletedAt ? t.deletedAt.toISOString() : null,
     repliedAtIso: t.repliedAt ? t.repliedAt.toISOString() : null,
     lastMessageAtIso: t.lastMessageAt.toISOString(),
-    labels: [],
+    labels,
     ...(preview !== undefined ? { lastMessagePreview: preview } : {}),
   };
 }

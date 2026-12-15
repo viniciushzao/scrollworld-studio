@@ -41,6 +41,7 @@ interface PrismaThreadWithRelations {
   repliedAt: Date | null;
   lastMessageAt: Date;
   messages?: Array<{ textBody: string }>;
+  labels?: Array<{ label: { id: string; name: string; color: string; createdAt: Date } }>;
 }
 
 function useMemoryMode(): boolean {
@@ -66,7 +67,12 @@ function mapPrismaThread(t: PrismaThreadWithRelations, includePreview: boolean):
     deletedAtIso: t.deletedAt ? t.deletedAt.toISOString() : null,
     repliedAtIso: t.repliedAt ? t.repliedAt.toISOString() : null,
     lastMessageAtIso: t.lastMessageAt.toISOString(),
-    labels: [],
+    labels: (t.labels ?? []).map((tl) => ({
+      id: tl.label.id,
+      name: tl.label.name,
+      color: tl.label.color,
+      createdAtIso: tl.label.createdAt.toISOString(),
+    })),
     ...(includePreview ? { lastMessagePreview: t.messages?.[0]?.textBody.slice(0, 120) } : {}),
   };
 }
@@ -228,7 +234,7 @@ export const DomainMailRepository = {
     if (refIds.length > 0) {
       const refMsg = (await prisma.mailMessage.findFirst({
         where: { rfcMessageId: { in: refIds } },
-        include: { thread: { include: { mailbox: true } } },
+        include: { thread: { include: { mailbox: true, labels: { include: { label: true } } } } },
       })) as { thread: PrismaThreadWithRelations | null } | null;
       if (refMsg?.thread) return mapPrismaThread(refMsg.thread, false);
     }
@@ -236,7 +242,7 @@ export const DomainMailRepository = {
     const fallback = (await prisma.mailThread.findFirst({
       where: { mailboxId: input.mailboxId, externalEmail: normalizeEmailAddress(input.externalEmail) },
       orderBy: { lastMessageAt: "desc" },
-      include: { mailbox: true },
+      include: { mailbox: true, labels: { include: { label: true } } },
     })) as PrismaThreadWithRelations | null;
     return fallback ? mapPrismaThread(fallback, false) : null;
   },
@@ -333,6 +339,7 @@ export const DomainMailRepository = {
       include: {
         mailbox: true,
         messages: { orderBy: { createdAt: "desc" }, take: 1 },
+        labels: { include: { label: true } },
       },
       orderBy: { lastMessageAt: "desc" },
       take: limit,

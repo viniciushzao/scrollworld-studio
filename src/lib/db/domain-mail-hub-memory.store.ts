@@ -163,13 +163,16 @@ export const DomainMailHubMemoryStore = {
     deleted: boolean;
     reason?: "NOT_FOUND" | "NOT_IN_TRASH";
   } {
-    const { memThreads, memMessages, memThreadLabels } = getMailMemoryState();
+    const { memThreads, memMessages, memThreadLabels, memDrafts } = getMailMemoryState();
     const th = memThreads.get(threadId);
     if (!th) return { deleted: false, reason: "NOT_FOUND" };
     if (th.folder !== "TRASH") return { deleted: false, reason: "NOT_IN_TRASH" };
 
     memThreads.delete(threadId);
     memThreadLabels.delete(threadId);
+    for (const draft of memDrafts.values()) {
+      if (draft.threadId === threadId) draft.threadId = null;
+    }
     for (const [msgId, msg] of memMessages.entries()) {
       if (msg.threadId === threadId) memMessages.delete(msgId);
     }

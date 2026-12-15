@@ -976,10 +976,12 @@ model MailThread {
   lastMessageAt DateTime          @default(now()) @map("last_message_at")
   messages      MailMessage[]
   labels        MailThreadLabel[]
+  drafts        MailDraft[]
   createdAt     DateTime          @default(now()) @map("created_at")
   updatedAt     DateTime          @updatedAt @map("updated_at")
 
   @@index([mailboxId, lastMessageAt(sort: Desc)])
+  @@index([mailboxId, folder, lastMessageAt(sort: Desc)])
   @@index([mailboxId, isStarred])
   @@index([externalEmail])
   @@index([folder, lastMessageAt(sort: Desc)])
@@ -1008,7 +1010,6 @@ model MailMessage {
   createdAt         DateTime      @default(now()) @map("created_at")
 
   @@index([threadId, createdAt])
-  @@index([rfcMessageId])
   @@index([inReplyTo])
   @@map("mail_messages")
 }
@@ -1018,6 +1019,7 @@ model MailDraft {
   mailboxId        String        @map("mailbox_id")
   mailbox          DomainMailbox @relation(fields: [mailboxId], references: [id], onDelete: Cascade)
   threadId         String?       @map("thread_id")
+  thread           MailThread?   @relation(fields: [threadId], references: [id], onDelete: SetNull)
   toEmail          String        @default("") @map("to_email")
   toName           String?       @map("to_name")
   ccEmails         String[]      @default([]) @map("cc_emails")
@@ -1029,6 +1031,7 @@ model MailDraft {
   updatedAt        DateTime      @updatedAt @map("updated_at")
 
   @@index([mailboxId, updatedAt(sort: Desc)])
+  @@index([threadId])
   @@map("mail_drafts")
 }
 
