@@ -284,8 +284,8 @@ export async function middleware(
 
     // 4.4 Exclusive Mail Hub Owner Guard (`vihsp14@gmail.com`)
     const isRestrictedMailHub =
-      pathname === "/admin/mail/hub" ||
-      pathname.startsWith("/admin/mail/hub/") ||
+      pathname === "/admin/mail" ||
+      pathname.startsWith("/admin/mail/") ||
       ((pathname === "/api/admin/mail" || pathname.startsWith("/api/admin/mail/")) &&
         !pathname.startsWith("/api/admin/mail/outbound-sync"));
 
