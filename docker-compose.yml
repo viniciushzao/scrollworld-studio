@@ -113,6 +113,7 @@ services:
       MAIL_DOMAIN: ${MAIL_DOMAIN:-orbitflow.space}
       MAIL_INBOUND_SECRET: ${MAIL_INBOUND_SECRET:-}
       OUTBOUND_FROM_EMAIL: ${OUTBOUND_FROM_EMAIL:-commercial@orbitflow.space}
+      MAIL_HUB_OWNER_EMAIL: ${MAIL_HUB_OWNER_EMAIL:-vihsp14@gmail.com}
       OTP_SECRET: ${OTP_SECRET:-}
       OTP_TTL_MINUTES: ${OTP_TTL_MINUTES:-15}
       OTP_MAX_ATTEMPTS: ${OTP_MAX_ATTEMPTS:-5}
