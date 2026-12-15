@@ -2,6 +2,11 @@ import React from "react";
 import { ImageResponse } from "next/og";
 import { NextRequest, NextResponse } from "next/server";
 import {
+  checkRateLimit,
+  createRateLimitHeaders,
+  getClientIp,
+} from "@/lib/security/rate-limit";
+import {
   getConfiguredMailDomain,
   normalizeEmailAddress,
   validateLocalPart,
@@ -11,6 +16,34 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(request: NextRequest): Promise<Response> {
+  const rl = await checkRateLimit(getClientIp(request), {
+    maxRequests: 60,
+    windowSeconds: 60,
+    prefix: "mail-sig",
+  });
+  if (!rl.success) {
+    return NextResponse.json(
+      { success: false, error: "Too many requests" },
+      { status: 429, headers: createRateLimitHeaders(rl) }
+    );
+  }
+
+  if (request.nextUrl.search.length > 180) {
+    return NextResponse.json(
+      { success: false, error: "Query string too long" },
+      { status: 400 }
+    );
+  }
+
+  for (const key of request.nextUrl.searchParams.keys()) {
+    if (key !== "email") {
+      return NextResponse.json(
+        { success: false, error: "Unsupported query parameter" },
+        { status: 400 }
+      );
+    }
+  }
+
   const domain = getConfiguredMailDomain();
   const fallbackEmail =
     process.env.OUTBOUND_FROM_EMAIL?.trim().toLowerCase() || `commercial@${domain}`;

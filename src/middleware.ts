@@ -286,7 +286,7 @@ export async function middleware(
     const isRestrictedMailHub =
       pathname === "/admin/mail/hub" ||
       pathname.startsWith("/admin/mail/hub/") ||
-      (pathname.startsWith("/api/admin/mail/") &&
+      ((pathname === "/api/admin/mail" || pathname.startsWith("/api/admin/mail/")) &&
         !pathname.startsWith("/api/admin/mail/outbound-sync"));
 
     if (isRestrictedMailHub && !isMailHubOwner(authUser)) {
