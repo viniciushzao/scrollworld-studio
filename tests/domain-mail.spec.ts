@@ -862,6 +862,35 @@ async function runDomainMailTests(): Promise<void> {
     const sendOrphanDraft = await DomainMailService.sendDraft(orphanReplyDraft.id);
     assert.equal(sendOrphanDraft.success, true);
 
+    // Regression: LGPD suppression blocks suppressed Cc/Bcc recipients and concurrent sendDraft sends only once
+    await DomainMailRepository.upsertSuppression({
+      email: "optout-cc@brand.com",
+      reason: "OPTED_OUT",
+      source: "test",
+    });
+    const ccSuppressedRes = await DomainMailService.sendEmail({
+      fromAddress: commercialMbx.address,
+      toEmail: "clean@brand.com",
+      cc: ["optout-cc@brand.com"],
+      subject: "Blocked Cc",
+      textBody: "Should fail",
+    });
+    assert.equal(ccSuppressedRes.success, false);
+    assert.equal(ccSuppressedRes.code, "SUPPRESSED_RECIPIENT");
+
+    const raceDraft = await DomainMailHubRepository.saveDraft({
+      mailboxId: commercialMbx.id,
+      toEmail: "race@brand.com",
+      subject: "Concurrent Draft",
+      textBody: "Send once",
+      includeSignature: false,
+    });
+    const [raceA, raceB] = await Promise.all([
+      DomainMailService.sendDraft(raceDraft.id),
+      DomainMailService.sendDraft(raceDraft.id),
+    ]);
+    assert.equal([raceA.success, raceB.success].filter(Boolean).length, 1);
+
     const tempDraft = await DomainMailHubRepository.saveDraft({
       mailboxId: commercialMbx.id,
       subject: "Descartar",

@@ -218,7 +218,7 @@ async function handleApprovalUpdate(request: NextRequest) {
     return NextResponse.json({
       success: true,
       data: updatedApproval,
-      emailDispatched: status === "APPROVED" && existingApproval.actionType === "EMAIL_DISPATCH",
+      emailDispatched: status === "APPROVED" && isEmailApproval,
       emailResult,
     });
   } catch (error: any) {

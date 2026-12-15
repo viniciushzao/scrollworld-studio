@@ -32,6 +32,8 @@ import {
   SendDomainMailResult,
 } from "@/types/domain-mail.types";
 
+const inFlightDraftSends = new Set<string>();
+
 export const DomainMailService = {
   async sendEmail(input: SendDomainMailInput): Promise<SendDomainMailResult> {
     if (
@@ -102,13 +104,16 @@ export const DomainMailService = {
     }
 
     if (!input.skipSuppressionCheck) {
-      const suppression = await DomainMailRepository.findSuppressionByEmail(toNormalized);
-      if (suppression) {
-        return {
-          success: false,
-          code: "SUPPRESSED_RECIPIENT",
-          error: `Destinatário '${toNormalized}' está suprimido (${suppression.reason}).`,
-        };
+      const allRecipients = [toNormalized, ...ccCheck.emails, ...bccCheck.emails];
+      for (const recipient of allRecipients) {
+        const suppression = await DomainMailRepository.findSuppressionByEmail(recipient);
+        if (suppression) {
+          return {
+            success: false,
+            code: "SUPPRESSED_RECIPIENT",
+            error: `Destinatário '${recipient}' está suprimido (${suppression.reason}).`,
+          };
+        }
       }
     }
 
@@ -201,27 +206,40 @@ export const DomainMailService = {
   async sendDraft(
     draftId: string
   ): Promise<SendDomainMailResult & { draftNotFound?: boolean }> {
-    const draft = await DomainMailHubRepository.getDraftById(draftId);
-    if (!draft) {
+    if (inFlightDraftSends.has(draftId)) {
       return {
         success: false,
         draftNotFound: true,
-        error: "Rascunho não encontrado.",
+        error: "Rascunho já está em envio.",
       };
     }
-    return this.sendEmail({
-      fromAddress: draft.mailboxAddress,
-      toEmail: draft.toEmail,
-      toName: draft.toName || undefined,
-      cc: draft.ccEmails,
-      bcc: draft.bccEmails,
-      subject: draft.subject,
-      textBody: draft.textBody,
-      threadId: draft.threadId || undefined,
-      draftId: draft.id,
-      includeSignature: draft.includeSignature,
-      source: "MANUAL",
-    });
+
+    inFlightDraftSends.add(draftId);
+    try {
+      const draft = await DomainMailHubRepository.getDraftById(draftId);
+      if (!draft) {
+        return {
+          success: false,
+          draftNotFound: true,
+          error: "Rascunho não encontrado.",
+        };
+      }
+      return await this.sendEmail({
+        fromAddress: draft.mailboxAddress,
+        toEmail: draft.toEmail,
+        toName: draft.toName || undefined,
+        cc: draft.ccEmails,
+        bcc: draft.bccEmails,
+        subject: draft.subject,
+        textBody: draft.textBody,
+        threadId: draft.threadId || undefined,
+        draftId: draft.id,
+        includeSignature: draft.includeSignature,
+        source: "MANUAL",
+      });
+    } finally {
+      inFlightDraftSends.delete(draftId);
+    }
   },
 
   async ingestInbound(payload: InboundMailWebhookPayload): Promise<InboundIngestResult> {
