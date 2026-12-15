@@ -190,16 +190,16 @@ export const DomainMailHubRepository = {
   }> {
     if (useMemoryMode()) return DomainMailHubMemoryStore.deleteThreadPermanently(threadId);
 
-    const th = (await prisma.mailThread.findUnique({
+    const res = (await prisma.mailThread.deleteMany({
+      where: { id: threadId, folder: "TRASH" },
+    })) as { count: number };
+    if (res.count > 0) return { deleted: true };
+
+    const exists = (await prisma.mailThread.findUnique({
       where: { id: threadId },
-      select: { id: true, folder: true },
-    })) as { id: string; folder: MailFolder } | null;
-
-    if (!th) return { deleted: false, reason: "NOT_FOUND" };
-    if (th.folder !== "TRASH") return { deleted: false, reason: "NOT_IN_TRASH" };
-
-    await prisma.mailThread.delete({ where: { id: threadId } });
-    return { deleted: true };
+      select: { id: true },
+    })) as { id: string } | null;
+    return { deleted: false, reason: exists ? "NOT_IN_TRASH" : "NOT_FOUND" };
   },
 
   async bulkUpdateThreads(
@@ -247,59 +247,87 @@ export const DomainMailHubRepository = {
   }> {
     if (useMemoryMode()) return DomainMailHubMemoryStore.deleteMailbox(mailboxId);
 
-    const target = (await prisma.domainMailbox.findUnique({
-      where: { id: mailboxId },
-      select: { id: true, isActive: true },
-    })) as { id: string; isActive: boolean } | null;
+    return prisma.$transaction(async (tx: typeof prisma) => {
+      const target = (await tx.domainMailbox.findUnique({
+        where: { id: mailboxId },
+        select: { id: true, isActive: true },
+      })) as { id: string; isActive: boolean } | null;
 
-    if (!target) return { deleted: false, reason: "NOT_FOUND" };
-    if (target.isActive) {
-      const remaining = await prisma.domainMailbox.count({
-        where: { isActive: true, id: { not: mailboxId } },
-      });
-      if (remaining === 0) return { deleted: false, reason: "LAST_ACTIVE_MAILBOX" };
-    }
-    await prisma.domainMailbox.delete({ where: { id: mailboxId } });
-    return { deleted: true };
+      if (!target) return { deleted: false, reason: "NOT_FOUND" };
+      if (target.isActive) {
+        const remaining = await tx.domainMailbox.count({
+          where: { isActive: true, id: { not: mailboxId } },
+        });
+        if (remaining === 0) return { deleted: false, reason: "LAST_ACTIVE_MAILBOX" };
+      }
+      await tx.domainMailbox.delete({ where: { id: mailboxId } });
+      return { deleted: true };
+    });
   },
 
   async getMailboxCounts(): Promise<MailboxCountsDTO[]> {
     if (useMemoryMode()) return DomainMailHubMemoryStore.getMailboxCounts();
-    const mailboxes = (await prisma.domainMailbox.findMany({
-      select: { id: true },
-    })) as Array<{ id: string }>;
+    type GroupCountRow = { mailboxId: string; _count: { _all: number } };
+    const toMap = (rows: GroupCountRow[]): Map<string, number> =>
+      new Map(rows.map((r) => [r.mailboxId, r._count._all]));
 
-    const counts: MailboxCountsDTO[] = [];
-    for (const mbx of mailboxes) {
-      const [inboxUnread, inboxTotal, sentTotal, draftsTotal, trashTotal, starredTotal] =
-        await Promise.all([
-          prisma.mailThread.count({
-            where: { mailboxId: mbx.id, folder: "INBOX", unreadCount: { gt: 0 } },
-          }),
-          prisma.mailThread.count({ where: { mailboxId: mbx.id, folder: "INBOX" } }),
-          prisma.mailThread.count({
-            where: {
-              mailboxId: mbx.id,
-              folder: { notIn: ["TRASH", "SPAM"] },
-              messages: { some: { direction: "OUTBOUND" } },
-            },
-          }),
-          prisma.mailDraft.count({ where: { mailboxId: mbx.id } }),
-          prisma.mailThread.count({ where: { mailboxId: mbx.id, folder: "TRASH" } }),
-          prisma.mailThread.count({
-            where: { mailboxId: mbx.id, isStarred: true, folder: { notIn: ["TRASH", "SPAM"] } },
-          }),
-        ]);
-      counts.push({
-        mailboxId: mbx.id,
-        inboxUnread,
-        inboxTotal,
-        sentTotal,
-        draftsTotal,
-        trashTotal,
-        starredTotal,
-      });
-    }
-    return counts;
+    const [mailboxes, inboxUnread, inboxTotal, sentTotal, draftsTotal, trashTotal, starredTotal] =
+      (await Promise.all([
+        prisma.domainMailbox.findMany({ select: { id: true } }),
+        prisma.mailThread.groupBy({
+          by: ["mailboxId"],
+          where: { folder: "INBOX", unreadCount: { gt: 0 } },
+          _count: { _all: true },
+        }),
+        prisma.mailThread.groupBy({
+          by: ["mailboxId"],
+          where: { folder: "INBOX" },
+          _count: { _all: true },
+        }),
+        prisma.mailThread.groupBy({
+          by: ["mailboxId"],
+          where: {
+            folder: { notIn: ["TRASH", "SPAM"] },
+            messages: { some: { direction: "OUTBOUND" } },
+          },
+          _count: { _all: true },
+        }),
+        prisma.mailDraft.groupBy({ by: ["mailboxId"], _count: { _all: true } }),
+        prisma.mailThread.groupBy({
+          by: ["mailboxId"],
+          where: { folder: "TRASH" },
+          _count: { _all: true },
+        }),
+        prisma.mailThread.groupBy({
+          by: ["mailboxId"],
+          where: { isStarred: true, folder: { notIn: ["TRASH", "SPAM"] } },
+          _count: { _all: true },
+        }),
+      ])) as [
+        Array<{ id: string }>,
+        GroupCountRow[],
+        GroupCountRow[],
+        GroupCountRow[],
+        GroupCountRow[],
+        GroupCountRow[],
+        GroupCountRow[],
+      ];
+
+    const unreadMap = toMap(inboxUnread);
+    const inboxMap = toMap(inboxTotal);
+    const sentMap = toMap(sentTotal);
+    const draftsMap = toMap(draftsTotal);
+    const trashMap = toMap(trashTotal);
+    const starredMap = toMap(starredTotal);
+
+    return mailboxes.map((mbx) => ({
+      mailboxId: mbx.id,
+      inboxUnread: unreadMap.get(mbx.id) ?? 0,
+      inboxTotal: inboxMap.get(mbx.id) ?? 0,
+      sentTotal: sentMap.get(mbx.id) ?? 0,
+      draftsTotal: draftsMap.get(mbx.id) ?? 0,
+      trashTotal: trashMap.get(mbx.id) ?? 0,
+      starredTotal: starredMap.get(mbx.id) ?? 0,
+    }));
   },
 };
