@@ -61,6 +61,8 @@ export function GmailComposeWindow({
   const [error, setError] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sendingRef = useRef(false);
   const mountedRef = useRef(false);
 
   useEffect(() => {
@@ -68,9 +70,11 @@ export function GmailComposeWindow({
       mountedRef.current = true;
       return;
     }
+    if (sendingRef.current) return;
     if (!toEmail && !subject && !textBody) return;
 
-    const timer = setTimeout(async () => {
+    timerRef.current = setTimeout(async () => {
+      if (sendingRef.current) return;
       const mbx = mailboxes.find((m) => m.address === fromAddress) || sendableMailboxes[0];
       if (!mbx) return;
 
@@ -105,11 +109,21 @@ export function GmailComposeWindow({
       }
     }, 1500);
 
-    return () => clearTimeout(timer);
+    return () => {
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
   }, [toEmail, ccRaw, bccRaw, subject, textBody, includeSignature, fromAddress]);
 
   async function handleSend(e: React.FormEvent) {
     e.preventDefault();
+    sendingRef.current = true;
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
     abortRef.current?.abort();
     setSending(true);
     setError(null);
@@ -138,12 +152,19 @@ export function GmailComposeWindow({
       } else {
         onSent(json.data?.threadId);
       }
+    } catch {
+      setError("Falha ao enviar email.");
     } finally {
+      sendingRef.current = false;
       setSending(false);
     }
   }
 
   async function handleDiscard() {
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
     abortRef.current?.abort();
     if (draftId) {
       await fetch(`/api/admin/mail/drafts?id=${encodeURIComponent(draftId)}`, { method: "DELETE" });

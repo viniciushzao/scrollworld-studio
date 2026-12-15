@@ -130,7 +130,7 @@ export default function AdminMailHubPage() {
   function handleOpenThread(threadId: string) {
     setOpenThreadId(threadId);
     setThreads((prev) => prev.map((t) => (t.id === threadId ? { ...t, unreadCount: 0 } : t)));
-    void loadMessagesForThread(threadId);
+    void loadMessagesForThread(threadId).then(() => refreshAll(true));
   }
 
   async function handleUpdateThread(
@@ -240,6 +240,7 @@ export default function AdminMailHubPage() {
                   method: "DELETE",
                 });
                 setOpenThreadId(null);
+                setSelectedThreadIds([]);
                 await refreshAll(true);
               }}
               onSendReply={async (textBody) => {
@@ -259,6 +260,7 @@ export default function AdminMailHubPage() {
                 });
                 if (!res.ok) return false;
                 await loadMessagesForThread(activeThread.id);
+                setSelectedThreadIds([]);
                 await refreshAll(true);
                 return true;
               }}
@@ -293,6 +295,7 @@ export default function AdminMailHubPage() {
               onOpenDraft={(draft) => setComposeState({ open: true, draft })}
               onDeleteDraft={async (id) => {
                 await fetch(`/api/admin/mail/drafts?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+                setSelectedThreadIds([]);
                 await refreshAll(true);
               }}
               onBulkAction={handleBulkAction}
@@ -305,6 +308,7 @@ export default function AdminMailHubPage() {
                     ...(selectedMailboxId ? { mailboxId: selectedMailboxId } : {}),
                   }),
                 });
+                setSelectedThreadIds([]);
                 await refreshAll(true);
               }}
               onToggleStar={(t) => handleUpdateThread(t.id, { isStarred: !t.isStarred })}
