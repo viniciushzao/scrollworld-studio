@@ -71,10 +71,13 @@ function extractInlineSubscriptionMetadata(invoice: Stripe.Invoice): Stripe.Meta
  * Resolves credit allowance based on subscription tier and billing interval (monthly vs yearly)
  */
 export function resolveInvoiceAllowance(invoice: Stripe.Invoice): number {
-  const subPlanId = extractInlineSubscriptionMetadata(invoice).planId;
+  const subMeta = extractInlineSubscriptionMetadata(invoice);
+  const subPlanId = subMeta.planId;
   const lines = invoice.lines?.data || [];
+  const invoiceCurrency = (invoice.currency || "usd").toLowerCase();
+  const isUsdInvoice = invoiceCurrency === "usd";
 
-  let isYearly = false;
+  let isYearly = subMeta.billingInterval === "year";
   let isStudioTeam = subPlanId === "studio-team";
 
   const teamPriceIds = [
@@ -91,14 +94,18 @@ export function resolveInvoiceAllowance(invoice: Stripe.Invoice): number {
     const interval = item.price?.recurring?.interval || item.plan?.interval || "";
     const desc = (item.description || "").toLowerCase();
 
-    if (interval === "year" || unitAmount >= 25000 || desc.includes("anual") || desc.includes("yearly")) {
+    if (
+      interval === "year" ||
+      (isUsdInvoice && unitAmount >= 25000) ||
+      desc.includes("anual") ||
+      desc.includes("yearly")
+    ) {
       isYearly = true;
     }
 
     if (
       (priceId && teamPriceIds.includes(priceId)) ||
-      unitAmount >= 70000 ||
-      (unitAmount >= 7900 && !isYearly) ||
+      (isUsdInvoice && (unitAmount >= 70000 || (unitAmount >= 7900 && !isYearly))) ||
       desc.includes("studio team") ||
       desc.includes("team")
     ) {

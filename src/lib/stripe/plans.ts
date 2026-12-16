@@ -3,6 +3,8 @@
  * Defines subscription tiers, one-time credit top-ups, pricing models, and Stripe line items.
  */
 
+import { toStripeUnitAmount } from "./currency";
+
 export type PlanType = "subscription" | "credit_topup";
 export type BillingInterval = "month" | "year";
 
@@ -178,6 +180,8 @@ function resolveConfiguredPriceId(envVarName?: string): string | undefined {
 export function buildStripeLineItems(params: {
   planId: string;
   interval?: BillingInterval;
+  currency?: string;
+  exchangeRate?: number;
 }): {
   lineItems: any[];
   mode: "subscription" | "payment";
@@ -188,7 +192,9 @@ export function buildStripeLineItems(params: {
     billingInterval?: string;
   };
 } {
-  const { planId, interval = "month" } = params;
+  const { planId, interval = "month", currency = "usd", exchangeRate = 1 } = params;
+  const targetCurrency = currency.trim().toLowerCase() || "usd";
+  const useLocalCurrency = targetCurrency !== "usd";
 
   // 1. Check if it's a subscription plan
   const subPlan = getSubscriptionPlan(planId);
@@ -196,19 +202,19 @@ export function buildStripeLineItems(params: {
     const isYearly = interval === "year";
     const amountUsd = isYearly ? subPlan.yearlyPriceUsd : subPlan.monthlyPriceUsd;
     const priceEnvName = isYearly ? subPlan.stripePriceYearlyEnv : subPlan.stripePriceMonthlyEnv;
-    const configuredPriceId = resolveConfiguredPriceId(priceEnvName);
+    const configuredPriceId = useLocalCurrency ? undefined : resolveConfiguredPriceId(priceEnvName);
 
     const lineItems = configuredPriceId
       ? [{ price: configuredPriceId, quantity: 1 }]
       : [
           {
             price_data: {
-              currency: "usd",
+              currency: targetCurrency,
               product_data: {
                 name: `OrbitFlow Studio - ${subPlan.name}`,
                 description: `${subPlan.tagline} (${isYearly ? "Cobrança Anual" : "Cobrança Mensal"})`,
               },
-              unit_amount: Math.round(amountUsd * 100),
+              unit_amount: toStripeUnitAmount(amountUsd, targetCurrency, exchangeRate),
               recurring: {
                 interval: isYearly ? "year" : "month",
               },
@@ -232,19 +238,19 @@ export function buildStripeLineItems(params: {
   // 2. Check if it's a credit top-up pack
   const creditPack = getCreditPack(planId);
   if (creditPack) {
-    const configuredPriceId = resolveConfiguredPriceId(creditPack.stripePriceEnv);
+    const configuredPriceId = useLocalCurrency ? undefined : resolveConfiguredPriceId(creditPack.stripePriceEnv);
 
     const lineItems = configuredPriceId
       ? [{ price: configuredPriceId, quantity: 1 }]
       : [
           {
             price_data: {
-              currency: "usd",
+              currency: targetCurrency,
               product_data: {
                 name: `OrbitFlow Studio - ${creditPack.name} ($${creditPack.creditsGivenUsd.toFixed(2)} Créditos)`,
                 description: creditPack.description,
               },
-              unit_amount: Math.round(creditPack.priceUsd * 100),
+              unit_amount: toStripeUnitAmount(creditPack.priceUsd, targetCurrency, exchangeRate),
             },
             quantity: 1,
           },

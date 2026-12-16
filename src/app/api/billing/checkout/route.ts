@@ -18,6 +18,11 @@ import {
 import { getStripeClient, getAppBaseUrl, isStripeConfigured } from "@/lib/stripe/client";
 import { buildStripeLineItems, BillingInterval } from "@/lib/stripe/plans";
 import {
+  getUsdExchangeRate,
+  mapCountryToCurrency,
+  resolveCountryFromRequest,
+} from "@/lib/stripe/currency";
+import {
   checkRateLimitAsync,
   getClientIdentifier,
   createRateLimitHeaders,
@@ -108,10 +113,19 @@ export async function POST(request: NextRequest) {
     const { planId, successUrl: rawSuccessUrl, cancelUrl: rawCancelUrl } = parsedBody.data;
     const interval: BillingInterval = parsedBody.data.interval;
 
-    // 3. Resolve line items and mode
+    // 3. Resolve local currency from visitor country and build line items
+    const visitorCountry = resolveCountryFromRequest(request);
+    const localCurrency = mapCountryToCurrency(visitorCountry);
+    const exchangeRate = await getUsdExchangeRate(localCurrency);
+
     let planConfig: ReturnType<typeof buildStripeLineItems>;
     try {
-      planConfig = buildStripeLineItems({ planId, interval });
+      planConfig = buildStripeLineItems({
+        planId,
+        interval,
+        currency: localCurrency,
+        exchangeRate,
+      });
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Plano ou pacote inválido.";
       return NextResponse.json(
